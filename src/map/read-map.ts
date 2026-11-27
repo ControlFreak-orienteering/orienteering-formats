@@ -22,6 +22,7 @@ import { parseOcadFile } from "./ocad/parser.js";
 import { renderMapSvg } from "./ocad/render-svg.js";
 import type { ParsedOcadMap } from "./ocad/types.js";
 import { renderOmap } from "./omap.js";
+import { readOmapTemplates, type MapTemplate } from "./omap-templates.js";
 
 /** The map formats this package reads. */
 export type MapFileFormat = "ocad" | "omap";
@@ -31,8 +32,7 @@ export type MapFileFormat = "ocad" | "omap";
  *
  * - `unsupported-file`: the file name is not `.ocd`, `.omap` or `.xmap`.
  * - `not-ocad`: an `.ocd` file that is not an OCAD file at all.
- * - `ocad-version`: an OCAD version this package does not read (it reads 8 and
- *   10–2018).
+ * - `ocad-version`: an OCAD version this package does not read (it reads 8–2018).
  * - `ocad-unreadable`: an OCAD file that is damaged or cut short.
  * - `omap-unreadable`: an `.omap`/`.xmap` file that is not readable XML of the format.
  */
@@ -75,6 +75,11 @@ export type MapDrawing = {
    * compute with; `null` otherwise.
    */
   georef: MapGeoreference | null;
+  /**
+   * The other files the map shows with it, such as a base map under it (Mapper's
+   * templates, see `omap-templates.ts`), bottom to top. Always empty for OCAD.
+   */
+  templates: MapTemplate[];
   /**
    * Parts of the file that were skipped because they could not be read (OCAD only).
    * The rest of the map is still drawn, so these are for diagnosis, not for the user.
@@ -151,14 +156,17 @@ export function readMapPlacement(
   if (!format) throw new MapError("unsupported-file");
   const buffer = toArrayBuffer(bytes);
   if (format === "omap") {
-    const { format: f, scale, scaleFromFile, metersPerUnit, georef } = readOmap(buffer, options);
-    return { format: f, scale, scaleFromFile, metersPerUnit, georef };
+    const { format: f, scale, scaleFromFile, metersPerUnit, georef, templates } = readOmap(
+      buffer,
+      options,
+    );
+    return { format: f, scale, scaleFromFile, metersPerUnit, georef, templates };
   }
   let georef: ParsedOcadMap["georef"];
   try {
     const reader = new BinaryReader(buffer);
     const header = readFileHeader(reader);
-    if (header.version < 8 || header.version > 2018 || header.version === 9) {
+    if (header.version < 8 || header.version > 2018) {
       throw new MapError("ocad-version");
     }
     georef = readGeoReference(readParameterStrings(reader, header.stringIndexBlockPos));
@@ -176,6 +184,7 @@ export function readMapPlacement(
     scaleFromFile,
     metersPerUnit: scale / 100_000,
     georef: ocadGeoreference(georef),
+    templates: [],
   };
 }
 
@@ -225,6 +234,7 @@ function readOcad(buffer: ArrayBuffer): MapDrawing {
     scaleFromFile,
     metersPerUnit: scale / 100_000,
     georef: ocadGeoreference(map.georef),
+    templates: [],
     warnings: map.warnings,
   };
 }
@@ -267,7 +277,7 @@ function readOmap(buffer: ArrayBuffer, options: ReadMapOptions): MapDrawing {
   }
   try {
     const drawing = renderOmap(doc);
-    return { format: "omap", ...drawing, warnings: [] };
+    return { format: "omap", ...drawing, templates: readOmapTemplates(doc), warnings: [] };
   } catch {
     throw new MapError("omap-unreadable");
   }

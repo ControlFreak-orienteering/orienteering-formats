@@ -3,6 +3,7 @@
  */
 export {
   CFPACK_FILE_EXTENSION,
+  CFPACK_FORMAT_VERSION,
   CFPACK_MAGIC,
   cfpackFileName,
   hasCfpackMagic,
@@ -12,6 +13,7 @@ export {
   type CfpackContents,
   type MapToPack,
   type PackedMap,
+  type UnpackedMap,
 } from "./cfpack.js";
 export {
   CFPROJ_FILE_EXTENSION,

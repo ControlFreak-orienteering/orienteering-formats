@@ -117,3 +117,37 @@ test("makes a pack file name", () => {
   assert.equal(cfpackFileName("Skattjakt / 2026"), "Skattjakt - 2026.cfpack");
   assert.equal(cfpackFileName("   "), "projekt.cfpack");
 });
+
+test("packs map layers after the map, as version 2, and gives them back in order", async () => {
+  const base = { bytes: new TextEncoder().encode("base map ".repeat(5000)), name: "Base.ocd", id: "b1" };
+  const old = { bytes: new Uint8Array([1, 2, 3]), name: "Old.ocd", id: "o1" };
+  const bytes = await bytesOf(await writeCfpack(envelope(), map, [base, old]));
+  assert.equal(new DataView(bytes.buffer).getUint16(6, true), 2);
+  const read = await readCfpack(bytes);
+  assert.deepEqual(read.map.bytes, mapBytes);
+  assert.deepEqual(
+    read.layers.map((l) => [l.name, l.id]),
+    [
+      ["Base.ocd", "b1"],
+      ["Old.ocd", "o1"],
+    ],
+  );
+  assert.deepEqual(read.layers[0].bytes, base.bytes);
+  assert.deepEqual(read.layers[1].bytes, old.bytes);
+});
+
+test("still writes a pack without layers as version 1, with no layers to give back", async () => {
+  const bytes = await bytesOf(await writeCfpack(envelope(), map, []));
+  assert.equal(new DataView(bytes.buffer).getUint16(6, true), 1);
+  assert.deepEqual((await readCfpack(bytes)).layers, []);
+  // Layers are only packed with a map.
+  const noMap = await bytesOf(await writeCfpack(envelope(), null, [map]));
+  assert.equal(new DataView(noMap.buffer).getUint16(6, true), 1);
+  assert.equal((await readCfpack(noMap)).map, null);
+});
+
+test("refuses a version 2 pack cut short in a layer", async () => {
+  const base = { bytes: new TextEncoder().encode("base map ".repeat(5000)), name: "Base.ocd", id: "b1" };
+  const bytes = await bytesOf(await writeCfpack(envelope(), map, [base]));
+  assert.equal(await codeOf(bytes.subarray(0, bytes.length - 10)), "unreadable");
+});

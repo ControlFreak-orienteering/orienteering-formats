@@ -11,6 +11,13 @@
  *                   `cfproj.ts`) plus a `map` field (`PackedMap`, or null)
  *     12+n          the map file's bytes, gzip-compressed or raw (the header says which)
  *
+ * Version 2 adds map layers: other map files drawn with the map, such as the base map
+ * under a layer of ski tracks (see `MapTemplate` in `orienteering-formats/map`). Their
+ * bytes follow the map's, in the order the header's `layers` lists them, and every
+ * entry, the map's too, gives its `storedLength`. A pack without layers is still
+ * written as version 1, so apps that read only version 1 keep reading it; one with
+ * layers is refused by them as `newer-version` rather than read without its base map.
+ *
  * The header comes first and the map last, so a reader knows what the pack contains
  * before handling the (large) map.
  *
@@ -23,6 +30,11 @@ import { type ProjectEnvelope } from "./cfproj.js";
 export declare const CFPACK_FILE_EXTENSION = ".cfpack";
 /** The first six bytes of every pack. */
 export declare const CFPACK_MAGIC = "CFPACK";
+/**
+ * The newest pack version this package reads. Version 1 is the `.cfproj` format
+ * version (`PROJECT_FORMAT_VERSION`); version 2 adds map layers.
+ */
+export declare const CFPACK_FORMAT_VERSION = 2;
 /** The map as described in the pack header. */
 export type PackedMap = {
     /** The map file's name, so it can be handed back as a real file. */
@@ -33,6 +45,11 @@ export type PackedMap = {
     encoding: "gzip" | "raw";
     /** The map file's size in bytes *before* packing, as a sanity check. */
     byteLength: number;
+    /**
+     * How many bytes it takes in the pack, after packing. Written from version 2, where
+     * map layers follow the map; in version 1 the map runs to the end of the file.
+     */
+    storedLength?: number;
 };
 /** A map file to put in a pack. */
 export type MapToPack = {
@@ -48,11 +65,15 @@ export type CfpackContents = {
     /** The project, as in a `.cfproj` file. */
     envelope: ProjectEnvelope;
     /** The map file, unpacked and byte for byte the original. `null` if the pack has none. */
-    map: {
-        bytes: Uint8Array;
-        name: string;
-        id: string;
-    } | null;
+    map: UnpackedMap | null;
+    /** The map layers, in the order they were packed; empty in packs without any. */
+    layers: UnpackedMap[];
+};
+/** A map file taken out of a pack, byte for byte the original. */
+export type UnpackedMap = {
+    bytes: Uint8Array;
+    name: string;
+    id: string;
 };
 /**
  * Whether the bytes start like a `.cfpack` file.
@@ -83,8 +104,10 @@ export declare function cfpackFileName(projectName: string): string;
  *
  * @param envelope - The project, see `createProjectEnvelope`.
  * @param map - The map file, or `null` for a pack without a map.
+ * @param layers - Other map files drawn with the map, e.g. its base map. Packed only
+ *   with a map; with any, the pack is written as version 2.
  */
-export declare function writeCfpack(envelope: ProjectEnvelope, map: MapToPack | null): Promise<Blob>;
+export declare function writeCfpack(envelope: ProjectEnvelope, map: MapToPack | null, layers?: readonly MapToPack[]): Promise<Blob>;
 /**
  * Reads a pack.
  *
