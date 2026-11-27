@@ -8,7 +8,7 @@ import {
   readMapFile,
   readMapPlacement,
 } from "./read-map.js";
-import { OcdFileBuilder } from "./testing/ocd-builder.js";
+import { OcdFileBuilder, type OcdVersion } from "./testing/ocd-builder.js";
 
 /** The tests run without a DOM, so .omap files get xmldom's parser. */
 const parseXml = (xml: string) =>
@@ -18,8 +18,8 @@ const parseXml = (xml: string) =>
   ) as unknown as Document;
 
 /** A small OCAD map at 1:10 000 with one boulder at (1234, -5678). */
-function ocadMap(scale = 10000): ArrayBuffer {
-  return new OcdFileBuilder(2018)
+function ocadMap(scale = 10000, version: OcdVersion = 2018): ArrayBuffer {
+  return new OcdFileBuilder(version)
     .addColor(0, "Black", [0, 0, 0, 100])
     .addScale(scale)
     .addPointSymbol({
@@ -115,11 +115,21 @@ describe("readMapFile", () => {
 
   it("refuses an OCAD version it does not read", () => {
     const file = new Uint8Array(ocadMap());
-    // The version is the word at byte 4; OCAD 9 is not read.
-    new DataView(file.buffer).setUint16(4, 9, true);
+    // The version is the word at byte 4; OCAD 7 and older are not read.
+    new DataView(file.buffer).setUint16(4, 7, true);
     expect(() => readMapFile(file, "Kantorp.ocd")).toThrow(
       expect.objectContaining({ code: "ocad-version" }),
     );
+  });
+
+  it("reads OCAD 9 as OCAD 10, whose layout it has", () => {
+    const file = new Uint8Array(ocadMap(10000, 10));
+    const ten = readMapFile(file, "Kantorp.ocd");
+    new DataView(file.buffer).setUint16(4, 9, true);
+    const nine = readMapFile(file, "Kantorp.ocd");
+    expect(nine.innerMarkup).toBe(ten.innerMarkup);
+    expect(nine.scale).toBe(ten.scale);
+    expect(readMapPlacement(file, "Kantorp.ocd").scale).toBe(ten.scale);
   });
 
   it("refuses an .omap file that is not XML", () => {

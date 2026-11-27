@@ -27,9 +27,10 @@ import { FormatError, looksLikeCfpack, readCfpack, readProjectFile } from "orien
 
 try {
   if (await looksLikeCfpack(file)) {
-    const { envelope, map } = await readCfpack(await file.arrayBuffer());
+    const { envelope, map, layers } = await readCfpack(await file.arrayBuffer());
     envelope.exchange; // courses and controls, or null in files from before v0.2.0
     map?.bytes;        // the original map file (.ocd/.omap), byte for byte
+    layers;            // other map files drawn with it, e.g. its base map; often []
   } else {
     const envelope = readProjectFile(await file.text());
   }
@@ -46,6 +47,7 @@ import { createProjectEnvelope, writeCfpack, writeProjectFile } from "orienteeri
 const envelope = createProjectEnvelope({ writtenBy: "ControlFreak", project, work, exchange });
 const text = writeProjectFile(envelope);                          // .cfproj
 const blob = await writeCfpack(envelope, { bytes, name, id });    // .cfpack
+const withBase = await writeCfpack(envelope, map, [baseMap]);     // .cfpack with map layers
 ```
 
 The package has no runtime dependencies; TypeScript, Vitest and xmldom are only
@@ -56,7 +58,10 @@ development tools. It uses `CompressionStream`, `DecompressionStream`, `Blob`,
 
 - **`.cfproj`**: a project as indented JSON, without the map. See `src/cfproj.ts`.
 - **`.cfpack`**: the same JSON as a header, followed by the map file, in one binary
-  file. The byte layout is documented in `src/cfpack.ts`.
+  file. The byte layout is documented in `src/cfpack.ts`. Since v0.30.0 a pack can also
+  hold map layers, other map files drawn with the map (such as the base map under a layer
+  of ski tracks). Such a pack is format version 2, which older versions of the package
+  refuse as `newer-version`; a pack without layers is still version 1.
 - **IOF XML CourseData, Purple Pen and OCAD** course files, read into the same form as the
   exchange section, and IOF XML CourseData written from it; see "Course files from
   other programs".
@@ -81,7 +86,8 @@ Both files hold the same JSON object (the *envelope*):
 | `project`   | `name`, `mapName`, `mapId` (content hash), `scale`, `origin`            |
 | `work`      | ControlFreak's own course model. **Other apps must not read it**; this package passes it through as `unknown`. |
 | `exchange`  | optional; courses and controls for other apps, see below                |
-| `map`       | `.cfpack` only: `name`, `id`, `encoding` (`gzip`/`raw`), `byteLength`   |
+| `map`       | `.cfpack` only: `name`, `id`, `encoding` (`gzip`/`raw`), `byteLength`; in version 2 also `storedLength` |
+| `layers`    | `.cfpack` version 2 only: the map layers, each like `map`               |
 
 ## QR films and start lists
 
@@ -433,7 +439,7 @@ set.courses[0]?.controls; // control ids, start to finish, as in the exchange se
 ## Map files
 
 `orienteering-formats/map` reads the map files ControlFreak opens and draws them as SVG:
-OCAD (`.ocd`, versions 8 and 10–2018) and OpenOrienteering Mapper (`.omap`, `.xmap`). It
+OCAD (`.ocd`, versions 8–2018) and OpenOrienteering Mapper (`.omap`, `.xmap`). It
 is a separate entry point, so an app that only reads `.cfpack` files does not bundle it.
 
 ```ts
@@ -451,6 +457,13 @@ try {
 }
 ```
 
+- **Templates** (since v0.30.0). `drawing.templates` lists the other files an
+  OpenOrienteering Mapper map is shown with, such as a base map under a layer of ski
+  tracks: file name, kind (`map`, `image`), whether it lies under or over the map,
+  whether it is shown, and the matrix that places it (`templateToMap`, millimetres to
+  millimetres for a map). The files themselves are not in the `.omap`; the app has to
+  get them. `readOmapTemplates(doc)` reads them from a parsed file. Always empty for
+  OCAD.
 - **`readMapPlacement`** (since v0.26.0) gives the same `format`, `scale`,
   `scaleFromFile`, `metersPerUnit` and `georef` without drawing the map; for an OCAD
   file only the header and settings are read, so a large map takes no time.

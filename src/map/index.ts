@@ -35,6 +35,12 @@ export {
   type MapGeoreference,
   type TransverseMercator,
 } from "./georeference.js";
+export {
+  readOmapTemplates,
+  type AffineMatrix,
+  type MapTemplate,
+  type MapTemplateKind,
+} from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError, type OcadRect } from "./ocad/crop.js";
 export { parseOcadFile } from "./ocad/parser.js";

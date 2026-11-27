@@ -16,27 +16,24 @@ const MAX_SUPPORTED_VERSION = 2018;
 /**
  * Parses an .ocd file into a version-independent `ParsedOcadMap`.
  *
- * Supports OCAD 8, and 10 through 2018. OCAD 8 has its own layout — the
- * colours live in the file header, the symbol and object records use
- * 16-bit fields — and is read by v8.ts, which produces the same
- * `ParsedOcadMap` so nothing downstream needs to know which it was.
+ * Supports OCAD 8 through 2018. OCAD 8 has its own layout — the colours live
+ * in the file header, the symbol and object records use 16-bit fields — and
+ * is read by v8.ts, which produces the same `ParsedOcadMap` so nothing
+ * downstream needs to know which it was.
  *
- * OCAD 9 sits between the two and is not read: it is rare enough that
- * nobody has put a file in front of this parser, and guessing at which of
- * the two layouts it follows would mis-parse rather than refuse.
+ * OCAD 9 introduced the layout OCAD 10 kept (colours in the parameter
+ * strings, 32-bit symbol and object records), and is read the same way.
+ * Checked against a real OCAD 9.4 map, drawn with a ski-orienteering track
+ * layer that OpenOrienteering Mapper lays exactly over it.
  */
 export function parseOcadFile(buffer: ArrayBuffer): ParsedOcadMap {
   const reader = new BinaryReader(buffer);
   const warnings: string[] = [];
 
   const header = readFileHeader(reader);
-  if (
-    header.version < MIN_SUPPORTED_VERSION ||
-    header.version > MAX_SUPPORTED_VERSION ||
-    header.version === 9
-  ) {
+  if (header.version < MIN_SUPPORTED_VERSION || header.version > MAX_SUPPORTED_VERSION) {
     throw new Error(
-      `OCAD file version ${header.version} is not supported yet (this parser handles OCAD 8, and 10 through 2018).`,
+      `OCAD file version ${header.version} is not supported yet (this parser handles OCAD 8 through 2018).`,
     );
   }
 

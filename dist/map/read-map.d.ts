@@ -14,6 +14,7 @@
  */
 import { type MapGeoreference } from "./georeference.js";
 import type { ParsedOcadMap } from "./ocad/types.js";
+import { type MapTemplate } from "./omap-templates.js";
 /** The map formats this package reads. */
 export type MapFileFormat = "ocad" | "omap";
 /**
@@ -21,8 +22,7 @@ export type MapFileFormat = "ocad" | "omap";
  *
  * - `unsupported-file`: the file name is not `.ocd`, `.omap` or `.xmap`.
  * - `not-ocad`: an `.ocd` file that is not an OCAD file at all.
- * - `ocad-version`: an OCAD version this package does not read (it reads 8 and
- *   10–2018).
+ * - `ocad-version`: an OCAD version this package does not read (it reads 8–2018).
  * - `ocad-unreadable`: an OCAD file that is damaged or cut short.
  * - `omap-unreadable`: an `.omap`/`.xmap` file that is not readable XML of the format.
  */
@@ -53,6 +53,11 @@ export type MapDrawing = {
      * compute with; `null` otherwise.
      */
     georef: MapGeoreference | null;
+    /**
+     * The other files the map shows with it, such as a base map under it (Mapper's
+     * templates, see `omap-templates.ts`), bottom to top. Always empty for OCAD.
+     */
+    templates: MapTemplate[];
     /**
      * Parts of the file that were skipped because they could not be read (OCAD only).
      * The rest of the map is still drawn, so these are for diagnosis, not for the user.

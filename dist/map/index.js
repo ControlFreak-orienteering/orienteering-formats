@@ -11,6 +11,7 @@
  */
 export { MapError, mapFileFormat, mapSvgMarkup, readMapFile, readMapPlacement, } from "./read-map.js";
 export { mapToWgs84, projectForTest, projectionForEpsg, projectionForOcadGrid, projectionFromProj4, unproject, utmProjection, wgs84ToMap, } from "./georeference.js";
+export { readOmapTemplates, } from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError } from "./ocad/crop.js";
 export { parseOcadFile } from "./ocad/parser.js";

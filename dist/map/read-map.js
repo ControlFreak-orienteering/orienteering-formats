@@ -20,6 +20,7 @@ import { readParameterStrings } from "./ocad/parameter-strings.js";
 import { parseOcadFile } from "./ocad/parser.js";
 import { renderMapSvg } from "./ocad/render-svg.js";
 import { renderOmap } from "./omap.js";
+import { readOmapTemplates } from "./omap-templates.js";
 /** Thrown by `readMapFile`. Check `code`; each app turns it into its own text. */
 export class MapError extends Error {
     /** Why the map could not be read. */
@@ -80,14 +81,14 @@ export function readMapPlacement(bytes, fileName, options = {}) {
         throw new MapError("unsupported-file");
     const buffer = toArrayBuffer(bytes);
     if (format === "omap") {
-        const { format: f, scale, scaleFromFile, metersPerUnit, georef } = readOmap(buffer, options);
-        return { format: f, scale, scaleFromFile, metersPerUnit, georef };
+        const { format: f, scale, scaleFromFile, metersPerUnit, georef, templates } = readOmap(buffer, options);
+        return { format: f, scale, scaleFromFile, metersPerUnit, georef, templates };
     }
     let georef;
     try {
         const reader = new BinaryReader(buffer);
         const header = readFileHeader(reader);
-        if (header.version < 8 || header.version > 2018 || header.version === 9) {
+        if (header.version < 8 || header.version > 2018) {
             throw new MapError("ocad-version");
         }
         georef = readGeoReference(readParameterStrings(reader, header.stringIndexBlockPos));
@@ -107,6 +108,7 @@ export function readMapPlacement(bytes, fileName, options = {}) {
         scaleFromFile,
         metersPerUnit: scale / 100_000,
         georef: ocadGeoreference(georef),
+        templates: [],
     };
 }
 /**
@@ -150,6 +152,7 @@ function readOcad(buffer) {
         scaleFromFile,
         metersPerUnit: scale / 100_000,
         georef: ocadGeoreference(map.georef),
+        templates: [],
         warnings: map.warnings,
     };
 }
@@ -189,7 +192,7 @@ function readOmap(buffer, options) {
     }
     try {
         const drawing = renderOmap(doc);
-        return { format: "omap", ...drawing, warnings: [] };
+        return { format: "omap", ...drawing, templates: readOmapTemplates(doc), warnings: [] };
     }
     catch {
         throw new MapError("omap-unreadable");
