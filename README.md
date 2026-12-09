@@ -185,6 +185,11 @@ any course, to the course's page on the site, without a competition.
   A run the runner ended themselves sends `manualFinish: true` with `finishAt` as the moment
   they ended it (since v0.27.0): its row keeps the `time` but is never `complete` or placed,
   and says `manualFinish`. Senders without the field count as reaching the finish.
+  A runner who pressed Start away from the start point and walks there sends `toStart: true`
+  with `startedAt: null` and `startAt` as the moment they pressed Start (since v0.34.0); at the
+  start point the run comes again with the real start and without `toStart`. Rows say
+  `toStart` while it lasts, and `runLiveAbandoned` waits `RUN_LIVE_TO_START_GRACE_MS` (one
+  hour) for such a run instead of two minutes. Senders without the field work as before.
   On a score course the penalty is per started minute past the time limit, counted at the
   finish; rows give `points` after the penalty, `pointsTaken` and `penalty` (since v0.24.0).
   Points go below zero when the penalty is larger, as in Run's own result (before v0.24.0

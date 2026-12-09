@@ -11,6 +11,7 @@ import {
   runLiveRunnerUrl,
   runLiveAbandoned,
   RUN_LIVE_START_GRACE_MS,
+  RUN_LIVE_TO_START_GRACE_MS,
   runLiveStandings,
 } from "../dist/run-live.js";
 import { readFileSync } from "node:fs";
@@ -280,4 +281,36 @@ test("a ready runner has not started until the start beep, and is abandoned two 
   assert.equal(runLiveAbandoned(body("Dan", []), T0 + 3_600_000), false);
   assert.equal(runLiveAbandoned(body("Bo", [], null, { startedAt: T0 }), T0 + 3_600_000), false);
   assert.equal(RUN_LIVE_START_GRACE_MS, 120_000);
+});
+
+test("toStart is kept only as true on a run that has not started", () => {
+  assert.equal(parseRunLiveBody(body("A", [], null, { startedAt: null, toStart: true })).toStart, true);
+  assert.equal("toStart" in parseRunLiveBody(body("B", [], null, { startedAt: null })), false);
+  assert.equal("toStart" in parseRunLiveBody(body("C", [], null, { startedAt: null, toStart: false })), false);
+  // Not a boolean: dropped, the body stays valid.
+  assert.equal("toStart" in parseRunLiveBody(body("D", [], null, { startedAt: null, toStart: "yes" })), false);
+  assert.equal("toStart" in parseRunLiveBody(body("E", [], null, { startedAt: null, toStart: 1 })), false);
+  // Started (beep, punch, finish, or a sender without startedAt): dropped.
+  assert.equal("toStart" in parseRunLiveBody(body("F", [], null, { startedAt: T0, toStart: true })), false);
+  assert.equal("toStart" in parseRunLiveBody(body("G", [[0, 10]], null, { startedAt: null, toStart: true })), false);
+  assert.equal("toStart" in parseRunLiveBody(body("H", [], 20, { startedAt: null, toStart: true })), false);
+  assert.equal("toStart" in parseRunLiveBody(body("I", [], null, { toStart: true })), false);
+});
+
+test("a runner on the way to the start shows toStart and is abandoned only an hour after pressing Start", () => {
+  const walking = parseRunLiveBody(body("Ada", [], null, { startedAt: null, toStart: true }));
+  const ready = parseRunLiveBody(body("Bo", [], null, { startedAt: null }));
+  const rows = runLiveStandings([walking, ready, body("Cia", [[0, 60]], null, { startedAt: T0 })])[0].rows;
+  const by = Object.fromEntries(rows.map((r) => [r.name, [r.started, r.toStart]]));
+  assert.deepEqual(by, { Ada: [false, true], Bo: [false, undefined], Cia: [true, undefined] });
+  assert.equal(RUN_LIVE_TO_START_GRACE_MS, 3_600_000);
+  assert.equal(runLiveAbandoned(walking, T0 + RUN_LIVE_START_GRACE_MS + 1), false);
+  assert.equal(runLiveAbandoned(walking, T0 + RUN_LIVE_TO_START_GRACE_MS), false);
+  assert.equal(runLiveAbandoned(walking, T0 + RUN_LIVE_TO_START_GRACE_MS + 1), true);
+  // Without the field, two minutes as before.
+  assert.equal(runLiveAbandoned(ready, T0 + RUN_LIVE_START_GRACE_MS + 1), true);
+  // At the start point the run comes without toStart and with the start beep.
+  const started = parseRunLiveBody(body("Ada", [], null, { startAt: T0 + 600_000, startedAt: T0 + 600_000 }));
+  assert.equal(runLiveAbandoned(started, T0 + 2 * RUN_LIVE_TO_START_GRACE_MS), false);
+  assert.equal(runLiveStandings([started])[0].rows[0].toStart, undefined);
 });
