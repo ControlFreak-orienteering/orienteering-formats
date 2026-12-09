@@ -254,3 +254,56 @@ describe("the Baltic grids", () => {
     expect(lng).toBeCloseTo(24, 9);
   });
 });
+
+describe("more grids used for orienteering maps", () => {
+  // [EPSG, latitude, longitude, easting, northing], computed with PROJ 9 (pyproj).
+  const vectors: [number, number, number, number, number][] = [
+    [2180, 52.23, 21.01, 637231.09, 486786.394],
+    [2176, 51.1, 15.2, 5514008.25, 5662793.606],
+    [2177, 50.06, 18.5, 6535800.407, 5547213.43],
+    [2178, 52.4, 21.2, 7513611.787, 5807423.627],
+    [2179, 53.1, 23.9, 8493302.316, 5885300.568],
+    [2157, 53.35, -6.26, 715845.936, 734720.331],
+    [2193, -41.29, 174.78, 1749045.803, 5427521.383],
+    [28355, -37.81, 144.96, 320422.82, 5813305.223],
+    [28350, -31.95, 115.86, 392259.362, 6464539.164],
+    [7855, -37.81, 144.96, 320422.82, 5813305.223],
+    [7856, -33.87, 151.21, 334435.706, 6250816.398],
+    [25832, 55.68, 12.57, 724436.415, 6176243.255],
+    [3059, 56.95, 24.1, 506082.931, 311824.626],
+    [3346, 54.69, 25.28, 582524.028, 6062260.637],
+  ];
+
+  it.each(vectors)(
+    "EPSG:%i lands where PROJ has it",
+    (code, lat, lng, e, n) => {
+      const p = projectionForEpsg(code);
+      expect(p).not.toBeNull();
+      expect(metersApart(unproject(p!, e, n), { lat, lng })).toBeLessThan(0.1);
+    },
+  );
+
+  it("reads OCAD's numbers for these grids, as Mapper does", () => {
+    const pairs: [number, number][] = [
+      [28000, 3059],
+      [26000, 3346],
+      [48001, 2180],
+      [48002, 2176],
+      [48005, 2179],
+      [9003, 2157],
+      [19000, 2193],
+      [20001, 28348],
+      [20011, 28358],
+      [20016, 7849],
+      [20023, 7856],
+      [8006, 25831],
+      [8008, 25833],
+    ];
+    for (const [ocad, epsg] of pairs) {
+      expect(projectionForOcadGrid(ocad), `OCAD ${ocad}`).toEqual(
+        projectionForEpsg(epsg),
+      );
+      expect(projectionForOcadGrid(ocad), `OCAD ${ocad}`).not.toBeNull();
+    }
+  });
+});
