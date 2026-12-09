@@ -467,6 +467,15 @@ try {
 - **`readMapPlacement`** (since v0.26.0) gives the same `format`, `scale`,
   `scaleFromFile`, `metersPerUnit` and `georef` without drawing the map; for an OCAD
   file only the header and settings are read, so a large map takes no time.
+- **A corrected georeference written back** (since v0.31.0).
+  `withOcadGeoreferencePlace(buffer, place)` and `withOmapGeoreferencePlace(xml, place,
+  metersPerUnit)` give the same map file with only its place on earth changed: `place` is
+  `{ easting, northing, grivationDeg }`, the origin in the grid and the grivation as in
+  `MapGeoreference`. OCAD: the scale string (record type 1039) gets new `x`, `y` and `a`,
+  every other field kept; it is written where it was when it fits, else at the end of the
+  file. Mapper: the map's reference point stays, the projected one moves so that the
+  origin lands on `place`, the grivation is set (a declination moves as much) and the
+  reference point in degrees follows. Reading the result gives `place` back.
 - **The SVG's units are the map file's own**, x to the right and y downwards: the same
   coordinates as the controls in the exchange section below. A course drawn in the same
   `viewBox` lands on the map without conversion.

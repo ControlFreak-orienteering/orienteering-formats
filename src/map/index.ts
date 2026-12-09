@@ -43,6 +43,11 @@ export {
 } from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError, type OcadRect } from "./ocad/crop.js";
+export {
+  withOcadGeoreferencePlace,
+  withOmapGeoreferencePlace,
+  type GeoreferencePlace,
+} from "./georef-writer.js";
 export { parseOcadFile } from "./ocad/parser.js";
 export {
   escapeXml,
