@@ -106,7 +106,7 @@ export interface RunLiveBody {
      * runner as on the way to the start, and waits {@link RUN_LIVE_TO_START_GRACE_MS} instead
      * of {@link RUN_LIVE_START_GRACE_MS} before it treats the run as abandoned. Absent (or
      * false) otherwise and from senders that do not report it. Optional field within version 1
-     * (since v0.31.0).
+     * (since v0.34.0).
      */
     toStart?: boolean;
     /** Punches in the order they were made. */
@@ -194,7 +194,7 @@ export interface RunLiveRow {
     started: boolean;
     /**
      * True while the runner is on the way to the start ({@link RunLiveBody.toStart}): not
-     * started, and `started` is false. Absent otherwise. Since v0.31.0.
+     * started, and `started` is false. Absent otherwise. Since v0.34.0.
      */
     toStart?: true;
     /** Place among the finished on the course (1, 2 …), or null while running or when not complete. */
@@ -259,13 +259,13 @@ export declare const RUN_LIVE_START_GRACE_MS: number;
 /**
  * How long after `startAt` a site waits for the start beep of a runner on the way to the
  * start ({@link RunLiveBody.toStart}), where `startAt` is when they pressed Start: one hour,
- * for the walk to the start point. Since v0.31.0.
+ * for the walk to the start point. Since v0.34.0.
  */
 export declare const RUN_LIVE_TO_START_GRACE_MS: number;
 /**
  * Whether a run was abandoned before the start: the runner was ready, but the start beep has
  * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970), or
- * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.31.0). The
+ * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.34.0). The
  * runner gave up, ran another course or never ran; a site leaves such runs out of the
  * standings. A later upload with the start beep brings the run back.
  */

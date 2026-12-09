@@ -249,13 +249,13 @@ export const RUN_LIVE_START_GRACE_MS = 2 * 60_000;
 /**
  * How long after `startAt` a site waits for the start beep of a runner on the way to the
  * start ({@link RunLiveBody.toStart}), where `startAt` is when they pressed Start: one hour,
- * for the walk to the start point. Since v0.31.0.
+ * for the walk to the start point. Since v0.34.0.
  */
 export const RUN_LIVE_TO_START_GRACE_MS = 60 * 60_000;
 /**
  * Whether a run was abandoned before the start: the runner was ready, but the start beep has
  * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970), or
- * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.31.0). The
+ * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.34.0). The
  * runner gave up, ran another course or never ran; a site leaves such runs out of the
  * standings. A later upload with the start beep brings the run back.
  */

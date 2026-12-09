@@ -186,7 +186,7 @@ any course, to the course's page on the site, without a competition.
   they ended it (since v0.27.0): its row keeps the `time` but is never `complete` or placed,
   and says `manualFinish`. Senders without the field count as reaching the finish.
   A runner who pressed Start away from the start point and walks there sends `toStart: true`
-  with `startedAt: null` and `startAt` as the moment they pressed Start (since v0.31.0); at the
+  with `startedAt: null` and `startAt` as the moment they pressed Start (since v0.34.0); at the
   start point the run comes again with the real start and without `toStart`. Rows say
   `toStart` while it lasts, and `runLiveAbandoned` waits `RUN_LIVE_TO_START_GRACE_MS` (one
   hour) for such a run instead of two minutes. Senders without the field work as before.
@@ -233,6 +233,12 @@ ControlFreak Course create or update a competition on ControlFreak Live without 
   on a new competition and on an existing one when given, and the date on a new competition
   and on one without a date. A value that is not usable is dropped, not refused; absent means
   unchanged. Build with `liveCompetitionRequest(name, courses, publish, { organiser, date })`.
+- **Hidden until a day** (since v0.33.0): on the site a competition whose results are not
+  published is hidden — not listed, and neither it nor its results shown to anyone but its
+  owner. `publishAt` (an ISO 8601 instant) makes a hidden one publish itself then; `null`
+  clears it, absent leaves it. Send it with `publish: false`. `livePublishAtDay("YYYY-MM-DD")`
+  gives midnight at the start of the day in the creator's time zone, and
+  `liveCompetitionPublished(published, publishAt, now)` whether it counts as published now.
 - **Linking an app to a Live account** (since v0.20.0): the app opens
   `liveLinkUrl(origin, app, returnOrigin)`, `{origin}/koppla?app=<run|course>&origin=<returnOrigin>`
   (`LIVE_LINK_PATH`). After sign-in the page posts a `LiveLinkMessage`
@@ -472,6 +478,15 @@ try {
 - **`readMapPlacement`** (since v0.26.0) gives the same `format`, `scale`,
   `scaleFromFile`, `metersPerUnit` and `georef` without drawing the map; for an OCAD
   file only the header and settings are read, so a large map takes no time.
+- **A corrected georeference written back** (since v0.31.0).
+  `withOcadGeoreferencePlace(buffer, place)` and `withOmapGeoreferencePlace(xml, place,
+  metersPerUnit)` give the same map file with only its place on earth changed: `place` is
+  `{ easting, northing, grivationDeg }`, the origin in the grid and the grivation as in
+  `MapGeoreference`. OCAD: the scale string (record type 1039) gets new `x`, `y` and `a`,
+  every other field kept; it is written where it was when it fits, else at the end of the
+  file. Mapper: the map's reference point stays, the projected one moves so that the
+  origin lands on `place`, the grivation is set (a declination moves as much) and the
+  reference point in degrees follows. Reading the result gives `place` back.
 - **The SVG's units are the map file's own**, x to the right and y downwards: the same
   coordinates as the controls in the exchange section below. A course drawn in the same
   `viewBox` lands on the map without conversion.
