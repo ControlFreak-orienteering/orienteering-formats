@@ -267,20 +267,36 @@ describe("the georeference", () => {
   });
 
   it("moves the origin when the reference point is not there", () => {
-    // The reference point is 1000 units east and 2000 units south of the
-    // map's origin (the map's y points down). A unit is 1/1000 mm on paper,
-    // so at 1:5 000 that is 5 m east and 10 m south; the origin thus lies
-    // 5 m west and 10 m north of the reference point.
+    // The reference point is 1 mm east and 2 mm south of the map's origin on
+    // paper (the map's y points down). Mapper writes this point in millimetres
+    // (`MapCoord::x()`), unlike the objects, which are in 1/1000 mm. At
+    // 1:5 000 that is 5 m east and 10 m south; the origin thus lies 5 m west
+    // and 10 m north of the reference point.
     const { georef } = render(
       omap({
         symbols: "",
         objects: "",
         scale: 5000,
-        georeferencing: `<ref_point x="1000" y="2000"/>${sweref}`,
+        georeferencing: `<ref_point x="1" y="2"/>${sweref}`,
       }),
     );
     expect(georef?.easting).toBeCloseTo(610000 - 5, 6);
     expect(georef?.northing).toBeCloseTo(6799000 + 10, 6);
+  });
+
+  it("reads a reference point with decimals in millimetres, as in a real map", () => {
+    // Mohed, 1:15 000: the reference point at (7.143, 125.473) mm. Read as 1/1000 mm the map
+    // landed almost 2 km off; in millimetres its roads lie on OpenStreetMap's.
+    const { georef } = render(
+      omap({
+        symbols: "",
+        objects: "",
+        scale: 15000,
+        georeferencing: `<ref_point x="7.143" y="125.473"/>${sweref}`,
+      }),
+    );
+    expect(georef?.easting).toBeCloseTo(610000 - 7.143 * 15, 6);
+    expect(georef?.northing).toBeCloseTo(6799000 + 125.473 * 15, 6);
   });
 
   it("gives nothing for a map without a georeference, or for a grid it does not convert", () => {
