@@ -66,6 +66,29 @@ export function projectionForEpsg(code) {
     // LKS-94 / Lithuania TM.
     if (code === 3346)
         return tm(24, 0.9998, 500000);
+    // ETRS89 / Poland CS92: one zone over the whole country.
+    if (code === 2180)
+        return tm(19, 0.9993, 500000, { falseNorthing: -5300000 });
+    // ETRS89 / Poland CS2000 zones 5–8: 15°, 18°, 21° and 24° E, the zone in the millions.
+    if (code >= 2176 && code <= 2179) {
+        const zone = code - 2171;
+        return tm(zone * 3, 0.999923, zone * 1000000 + 500000);
+    }
+    // IRENET95 / Irish Transverse Mercator.
+    if (code === 2157) {
+        return tm(-8, 0.99982, 600000, {
+            falseNorthing: 750000,
+            latitudeOfOrigin: 53.5,
+        });
+    }
+    // NZGD2000 / New Zealand Transverse Mercator 2000.
+    if (code === 2193)
+        return tm(173, 0.9996, 1600000, { falseNorthing: 10000000 });
+    // GDA94 / MGA zones 48–58 and GDA2020 / MGA zones 46–59: UTM's southern zones.
+    if (code >= 28348 && code <= 28358)
+        return utmProjection(code - 28300, true);
+    if (code >= 7846 && code <= 7859)
+        return utmProjection(code - 7800, true);
     // ETRS-TM35FIN: UTM zone 35 over all of Finland.
     if (code === 3067)
         return tm(27, 0.9996, 500000);
@@ -110,6 +133,28 @@ export function projectionForOcadGrid(gridAndZone) {
         return projectionForEpsg(3067);
     if (grid === 6 && zone >= 19 && zone <= 31)
         return projectionForEpsg(3107 + zone);
+    // Germany: zones 6–8 are ETRS89 / UTM 31N–33N.
+    if (grid === 8 && zone >= 6 && zone <= 8)
+        return projectionForEpsg(25825 + zone);
+    // Ireland: zone 3 is the Irish Transverse Mercator (the older Irish Grids need a datum shift).
+    if (grid === 9 && zone === 3)
+        return projectionForEpsg(2157);
+    if (grid === 19 && zone === 0)
+        return projectionForEpsg(2193);
+    // Australia: zones 1–11 are GDA94 / MGA 48–58, zones 16–23 GDA2020 / MGA 49–56.
+    if (grid === 20 && zone >= 1 && zone <= 11)
+        return projectionForEpsg(28347 + zone);
+    if (grid === 20 && zone >= 16 && zone <= 23)
+        return projectionForEpsg(7833 + zone);
+    if (grid === 26 && zone === 0)
+        return projectionForEpsg(3346);
+    if (grid === 28 && zone === 0)
+        return projectionForEpsg(3059);
+    // Poland: zone 1 is CS92, zones 2–5 the CS2000 zones.
+    if (grid === 48 && zone === 1)
+        return projectionForEpsg(2180);
+    if (grid === 48 && zone >= 2 && zone <= 5)
+        return projectionForEpsg(2174 + zone);
     return null;
 }
 /**
