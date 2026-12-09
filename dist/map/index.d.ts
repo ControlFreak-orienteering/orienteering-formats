@@ -14,6 +14,7 @@ export { mapToWgs84, projectForTest, projectionForEpsg, projectionForOcadGrid, p
 export { readOmapTemplates, type AffineMatrix, type MapTemplate, type MapTemplateKind, } from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError, type OcadRect } from "./ocad/crop.js";
+export { withOcadGeoreferencePlace, withOmapGeoreferencePlace, type GeoreferencePlace, } from "./georef-writer.js";
 export { parseOcadFile } from "./ocad/parser.js";
 export { escapeXml, renderMapSvg, type RenderedMap, type RenderOptions, } from "./ocad/render-svg.js";
 export type { AreaSymbol, GeoReference, LineDecorations, LineSymbol, MapObject, ObjectKind, OcadColor, OcadPoint, OcadSymbol, ParsedOcadMap, PointSymbol, PointSymbolElement, SymbolBase, SymbolKind, TextSymbol, UnsupportedSymbol, } from "./ocad/types.js";

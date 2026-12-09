@@ -14,6 +14,7 @@ export { mapToWgs84, projectForTest, projectionForEpsg, projectionForOcadGrid, p
 export { readOmapTemplates, } from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError } from "./ocad/crop.js";
+export { withOcadGeoreferencePlace, withOmapGeoreferencePlace, } from "./georef-writer.js";
 export { parseOcadFile } from "./ocad/parser.js";
 export { escapeXml, renderMapSvg, } from "./ocad/render-svg.js";
 export { renderOmap } from "./omap.js";
