@@ -30,8 +30,9 @@
  *   readable `courseLink`), `401` wrong key, `403` wrong secret, `404` no such competition,
  *   `413` too large. CORS as in cf-live.
  *
- * `club`, `courseLink`, `startedAt` and `device` are optional fields within version 1: a body without
- * them is as valid as before, and a site that does not know them drops them.
+ * `club`, `courseLink`, `startedAt`, `manualFinish`, `device` and `toStart` are optional fields
+ * within version 1: a body without them is as valid as before, and a site that does not know
+ * them drops them.
  *
  * This module imports nothing, like `cf-live`. The id of a course's page needs the
  * course link reader, so it lives in `orienteering-formats/run` (`openCourseId`).
@@ -123,7 +124,9 @@ const isTime = (x) => typeof x === "number" && Number.isFinite(x) && x > 0;
  * it never costs the punches. Its course is not read here; the keyless address must still read
  * it (`openCourseId`). The optional `startedAt` is kept when it is null or a time, and dropped
  * otherwise. The optional `device` is kept trimmed when it is a string of 1 to
- * {@link RUN_LIVE_DEVICE_MAX} characters, and dropped otherwise.
+ * {@link RUN_LIVE_DEVICE_MAX} characters, and dropped otherwise. The optional `toStart` is kept
+ * only when it is `true` and the runner has not started (`startedAt` null, no punches, no
+ * finish), and dropped otherwise, whatever its type.
  */
 export function parseRunLiveBody(json) {
     if (typeof json !== "object" || json === null || Array.isArray(json))
@@ -202,6 +205,8 @@ export function parseRunLiveBody(json) {
         body.device = device;
     if (b.manualFinish === true && b.finishAt !== null)
         body.manualFinish = true;
+    if (b.toStart === true && !runLiveStarted(body))
+        body.toStart = true;
     return body;
 }
 /**
@@ -242,13 +247,23 @@ export function runLiveStarted(body) {
  */
 export const RUN_LIVE_START_GRACE_MS = 2 * 60_000;
 /**
+ * How long after `startAt` a site waits for the start beep of a runner on the way to the
+ * start ({@link RunLiveBody.toStart}), where `startAt` is when they pressed Start: one hour,
+ * for the walk to the start point. Since v0.31.0.
+ */
+export const RUN_LIVE_TO_START_GRACE_MS = 60 * 60_000;
+/**
  * Whether a run was abandoned before the start: the runner was ready, but the start beep has
- * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970). The
+ * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970), or
+ * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.31.0). The
  * runner gave up, ran another course or never ran; a site leaves such runs out of the
  * standings. A later upload with the start beep brings the run back.
  */
 export function runLiveAbandoned(body, now) {
-    return !runLiveStarted(body) && now > body.startAt + RUN_LIVE_START_GRACE_MS;
+    if (runLiveStarted(body))
+        return false;
+    const grace = body.toStart === true ? RUN_LIVE_TO_START_GRACE_MS : RUN_LIVE_START_GRACE_MS;
+    return now > body.startAt + grace;
 }
 function rowFor(body) {
     const { controls, score } = body.course;
@@ -279,6 +294,7 @@ function rowFor(body) {
         club: body.club ?? null,
         status: body.finishAt === null ? "running" : "finished",
         started: runLiveStarted(body),
+        ...(body.toStart === true && !runLiveStarted(body) ? { toStart: true } : {}),
         place: null,
         time,
         taken: score ? firstAt.size : takenInOrder,

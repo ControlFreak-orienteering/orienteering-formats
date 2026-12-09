@@ -30,8 +30,9 @@
  *   readable `courseLink`), `401` wrong key, `403` wrong secret, `404` no such competition,
  *   `413` too large. CORS as in cf-live.
  *
- * `club`, `courseLink`, `startedAt` and `device` are optional fields within version 1: a body without
- * them is as valid as before, and a site that does not know them drops them.
+ * `club`, `courseLink`, `startedAt`, `manualFinish`, `device` and `toStart` are optional fields
+ * within version 1: a body without them is as valid as before, and a site that does not know
+ * them drops them.
  *
  * This module imports nothing, like `cf-live`. The id of a course's page needs the
  * course link reader, so it lives in `orienteering-formats/run` (`openCourseId`).
@@ -97,6 +98,17 @@ export interface RunLiveBody {
      * Optional field within version 1 (since v0.17.0). See {@link runLiveAbandoned}.
      */
     startedAt?: number | null;
+    /**
+     * True while the runner is on the way to the start: they pressed Start somewhere else, and
+     * the clock starts when they reach the start point. Sent with `startedAt: null` and
+     * `startAt` as the moment they pressed Start; at the start point the phone sends the run
+     * again with the real `startAt` and `startedAt`, and without `toStart`. A site may show the
+     * runner as on the way to the start, and waits {@link RUN_LIVE_TO_START_GRACE_MS} instead
+     * of {@link RUN_LIVE_START_GRACE_MS} before it treats the run as abandoned. Absent (or
+     * false) otherwise and from senders that do not report it. Optional field within version 1
+     * (since v0.31.0).
+     */
+    toStart?: boolean;
     /** Punches in the order they were made. */
     punches: RunLivePunch[];
     /** The finish, ms since 1970, or null while the runner is out. */
@@ -162,7 +174,9 @@ export declare function newRunnerId(): {
  * it never costs the punches. Its course is not read here; the keyless address must still read
  * it (`openCourseId`). The optional `startedAt` is kept when it is null or a time, and dropped
  * otherwise. The optional `device` is kept trimmed when it is a string of 1 to
- * {@link RUN_LIVE_DEVICE_MAX} characters, and dropped otherwise.
+ * {@link RUN_LIVE_DEVICE_MAX} characters, and dropped otherwise. The optional `toStart` is kept
+ * only when it is `true` and the runner has not started (`startedAt` null, no punches, no
+ * finish), and dropped otherwise, whatever its type.
  */
 export declare function parseRunLiveBody(json: unknown): RunLiveBody | null;
 /** A runner's row in the standings. Times are ms since the runner's start. */
@@ -178,6 +192,11 @@ export interface RunLiveRow {
      * runner is only ready; true for senders that do not report it (no `startedAt`).
      */
     started: boolean;
+    /**
+     * True while the runner is on the way to the start ({@link RunLiveBody.toStart}): not
+     * started, and `started` is false. Absent otherwise. Since v0.31.0.
+     */
+    toStart?: true;
     /** Place among the finished on the course (1, 2 …), or null while running or when not complete. */
     place: number | null;
     /** Running time to the finish, or null while running. */
@@ -238,8 +257,15 @@ export declare function runLiveStarted(body: RunLiveBody): boolean;
  */
 export declare const RUN_LIVE_START_GRACE_MS: number;
 /**
+ * How long after `startAt` a site waits for the start beep of a runner on the way to the
+ * start ({@link RunLiveBody.toStart}), where `startAt` is when they pressed Start: one hour,
+ * for the walk to the start point. Since v0.31.0.
+ */
+export declare const RUN_LIVE_TO_START_GRACE_MS: number;
+/**
  * Whether a run was abandoned before the start: the runner was ready, but the start beep has
- * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970). The
+ * not come {@link RUN_LIVE_START_GRACE_MS} after the start time (`now`, ms since 1970), or
+ * {@link RUN_LIVE_TO_START_GRACE_MS} for a runner on the way to the start (since v0.31.0). The
  * runner gave up, ran another course or never ran; a site leaves such runs out of the
  * standings. A later upload with the start beep brings the run back.
  */
