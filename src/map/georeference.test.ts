@@ -229,3 +229,28 @@ describe("the datum in a PROJ.4 string", () => {
     ).toEqual(utmProjection(33, false));
   });
 });
+
+describe("the Baltic grids", () => {
+  it("reads LKS-92 / Latvia TM as Mapper does", () => {
+    // From a real map (Lauklejas, Latvia): Mapper wrote the reference point both in the grid
+    // and in degrees.
+    const p = projectionForEpsg(3059);
+    expect(p).not.toBeNull();
+    const { lat, lng } = unproject(p!, 602999.830365, 284000.169635);
+    expect(lat).toBeCloseTo(56.68872276, 7);
+    expect(lng).toBeCloseTo(25.68161144, 7);
+  });
+
+  it("reads LKS-94 / Lithuania TM", () => {
+    // The grid's own origin: the central meridian, 24° E, on the equator, at (500000, 0).
+    const p = projectionForEpsg(3346)!;
+    expect(p).toMatchObject({
+      centralMeridian: 24,
+      scaleFactor: 0.9998,
+      falseEasting: 500000,
+    });
+    const { lat, lng } = unproject(p, 500000, 0);
+    expect(lat).toBeCloseTo(0, 9);
+    expect(lng).toBeCloseTo(24, 9);
+  });
+});

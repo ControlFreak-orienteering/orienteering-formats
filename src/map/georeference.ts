@@ -120,6 +120,10 @@ export function projectionForEpsg(code: number): TransverseMercator | null {
   if (code >= 3007 && code <= 3018) {
     return tm(SWEREF99_LOCAL_MERIDIANS[code - 3007]!, 1, 150000);
   }
+  // LKS-92 / Latvia TM: false northing −6 000 000 m, so that Latvia's northings are small.
+  if (code === 3059) return tm(24, 0.9996, 500000, { falseNorthing: -6000000 });
+  // LKS-94 / Lithuania TM.
+  if (code === 3346) return tm(24, 0.9998, 500000);
   // ETRS-TM35FIN: UTM zone 35 over all of Finland.
   if (code === 3067) return tm(27, 0.9996, 500000);
   // ETRS-GK19FIN … ETRS-GK31FIN.
