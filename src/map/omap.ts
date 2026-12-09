@@ -919,16 +919,19 @@ export function parseGeoreferencing(
   const refPoint = childByTag(projectedCrs, "ref_point");
   if (!refPoint) return null;
 
-  // The map coordinate the reference point sits at. Mapper leaves the
-  // element out when it is the origin, which it nearly always is.
+  // The map coordinate the reference point sits at, in millimetres on paper:
+  // Mapper writes it with `MapCoord::x()`, unlike the objects, which are in
+  // native units of 1/1000 mm. Mapper leaves the element out when it is the
+  // origin, which it nearly always is.
   const mapRef = childByTag(geo, "ref_point");
-  const mapRefX = num(mapRef, "x");
-  const mapRefY = num(mapRef, "y");
+  const mapRefXmm = num(mapRef, "x");
+  const mapRefYmm = num(mapRef, "y");
+  const metersPerMm = metersPerUnit * 1000;
 
   // From the reference point back to the map's own origin. Map Y points
   // down, so a positive map Y is a step south.
-  const east = -mapRefX * metersPerUnit;
-  const north = mapRefY * metersPerUnit;
+  const east = -mapRefXmm * metersPerMm;
+  const north = mapRefYmm * metersPerMm;
   const grivationDeg = num(geo, "grivation");
   const g = (grivationDeg * Math.PI) / 180;
 
