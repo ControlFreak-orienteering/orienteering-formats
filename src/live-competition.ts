@@ -18,6 +18,13 @@
  * first day (`YYYY-MM-DD`). The site sets the organiser on a new competition and on an
  * existing one when given, and the date on a new competition and on one without a date (a
  * date set at the first start or by the owner stays). Absent: unchanged.
+ * `publishAt` (since v0.33.0) is an ISO 8601 instant at which a hidden competition (results not
+ * published) publishes itself: "hidden until" a day, for courses tried out before a race. On
+ * the site a competition whose results are not published is hidden: not listed, and neither it
+ * nor its results shown to anyone but its owner. `null` clears the time; absent leaves it.
+ * The answer's `publishAt` says what holds. {@link liveCompetitionPublished} tells whether a
+ * competition counts as published now; {@link livePublishAtDay} gives midnight at the start of
+ * a day in the creator's time zone.
  * Courses that already belong to another competition are left there and listed in `taken`.
  * The site no longer sends an admin code (since v0.20.0); the code fields stay for v0.19.0
  * readers.
@@ -84,6 +91,11 @@ export interface LiveCompetitionRequest {
    * already has. Absent: unchanged.
    */
   date?: string;
+  /**
+   * When the hidden competition publishes itself, an ISO 8601 instant, or `null` for never
+   * by itself (since v0.33.0). Absent: unchanged.
+   */
+  publishAt?: string | null;
 }
 
 /** What a request may say about the competition besides its name and courses (since v0.22.0). */
@@ -92,6 +104,8 @@ export interface LiveCompetitionDetails {
   organiser?: string;
   /** The first day, `YYYY-MM-DD`; dropped when it is not a real day. */
   date?: string;
+  /** See {@link LiveCompetitionRequest.publishAt}; dropped when it is not an instant. */
+  publishAt?: string | null;
 }
 
 /** A course the site left in another competition. */
@@ -138,6 +152,11 @@ export interface LiveCompetitionResponse {
    * v0.20.0). Missing from older sites.
    */
   published?: boolean;
+  /**
+   * When the competition publishes itself, an ISO 8601 instant, or `null` (since v0.33.0).
+   * Missing from older sites.
+   */
+  publishAt?: string | null;
   /** What the site did. */
   outcome: LiveCompetitionOutcome;
   /** Courses left in other competitions; empty when none. */
@@ -154,6 +173,40 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 function courseData(s: string): string {
   const i = s.indexOf("#");
   return (i >= 0 ? s.slice(i + 1) : s).trim();
+}
+
+/** `publishAt` in its one form: an instant as `toISOString` writes it, or null; undefined
+ * when it is neither. */
+function instantOf(x: unknown): string | null | undefined {
+  if (x === null) return null;
+  if (typeof x !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(x)) return undefined;
+  const t = Date.parse(x);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+}
+
+/**
+ * Whether a competition counts as published at `now` (ms since 1970): its results are
+ * published, or its `publishAt` has passed.
+ */
+export function liveCompetitionPublished(
+  published: boolean,
+  publishAt: string | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (published) return true;
+  if (!publishAt) return false;
+  const t = Date.parse(publishAt);
+  return Number.isFinite(t) && now >= t;
+}
+
+/**
+ * `publishAt` for "hidden until this day": midnight at the start of the day `YYYY-MM-DD` in
+ * the time zone this code runs in, the creator's. Null when it is not a real day.
+ */
+export function livePublishAtDay(day: string): string | null {
+  if (!isDay(day)) return null;
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toISOString();
 }
 
 /** True for `YYYY-MM-DD` that is a day in the calendar. */
@@ -179,12 +232,21 @@ function normalised(
     if (d) seen.add(d);
   }
   if (seen.size === 0 || seen.size > LIVE_COMPETITION_COURSES_MAX) return null;
-  const request: LiveCompetitionRequest = { v: LIVE_COMPETITION_VERSION, name: n, courses: [...seen] };
+  const request: LiveCompetitionRequest = {
+    v: LIVE_COMPETITION_VERSION,
+    name: n,
+    courses: [...seen],
+  };
   if (publish !== undefined) request.publish = publish;
-  const organiser = details.organiser?.trim().slice(0, LIVE_COMPETITION_ORGANISER_MAX).trim();
+  const organiser = details.organiser
+    ?.trim()
+    .slice(0, LIVE_COMPETITION_ORGANISER_MAX)
+    .trim();
   if (organiser) request.organiser = organiser;
   const date = details.date?.trim();
   if (date && isDay(date)) request.date = date;
+  const publishAt = instantOf(details.publishAt);
+  if (publishAt !== undefined) request.publishAt = publishAt;
   return request;
 }
 
@@ -210,7 +272,9 @@ export function liveCompetitionRequest(
  * Reads a request body with the same rules as {@link liveCompetitionRequest}; null if it is not
  * one. An `organiser` or `date` that is not usable is dropped, not refused.
  */
-export function parseLiveCompetitionRequest(x: unknown): LiveCompetitionRequest | null {
+export function parseLiveCompetitionRequest(
+  x: unknown,
+): LiveCompetitionRequest | null {
   if (!isRecord(x) || x.v !== LIVE_COMPETITION_VERSION) return null;
   if (typeof x.name !== "string" || !Array.isArray(x.courses)) return null;
   if (!x.courses.every((c) => typeof c === "string")) return null;
@@ -218,36 +282,59 @@ export function parseLiveCompetitionRequest(x: unknown): LiveCompetitionRequest 
   return normalised(x.name, x.courses as string[], x.publish, {
     ...(typeof x.organiser === "string" ? { organiser: x.organiser } : {}),
     ...(typeof x.date === "string" ? { date: x.date } : {}),
+    ...("publishAt" in x ? { publishAt: x.publishAt as string | null } : {}),
   });
 }
 
 /** Reads the site's answer; null if it is not one. Unknown fields are dropped. */
-export function parseLiveCompetitionResponse(x: unknown): LiveCompetitionResponse | null {
+export function parseLiveCompetitionResponse(
+  x: unknown,
+): LiveCompetitionResponse | null {
   if (!isRecord(x)) return null;
-  const { id, url, code, owned, published, outcome, taken } = x;
-  if (typeof id !== "string" || !id || typeof url !== "string" || !url) return null;
-  if (code !== undefined && (typeof code !== "string" || normaliseLiveCompetitionCode(code) !== code)) {
+  const { id, url, code, owned, published, outcome, taken, publishAt } = x;
+  if (typeof id !== "string" || !id || typeof url !== "string" || !url)
+    return null;
+  if (
+    code !== undefined &&
+    (typeof code !== "string" || normaliseLiveCompetitionCode(code) !== code)
+  ) {
     return null;
   }
   if (owned !== undefined && typeof owned !== "boolean") return null;
   if (published !== undefined && typeof published !== "boolean") return null;
+  if (publishAt !== undefined && instantOf(publishAt) === undefined)
+    return null;
   if (typeof outcome !== "string" || !OUTCOMES.includes(outcome)) return null;
   if (!Array.isArray(taken)) return null;
   const list = parseTaken(taken);
   if (!list) return null;
-  const response: LiveCompetitionResponse = { id, url, outcome: outcome as LiveCompetitionOutcome, taken: list };
+  const response: LiveCompetitionResponse = {
+    id,
+    url,
+    outcome: outcome as LiveCompetitionOutcome,
+    taken: list,
+  };
   if (code !== undefined) response.code = code;
   if (owned !== undefined) response.owned = owned;
   if (published !== undefined) response.published = published;
+  if (publishAt !== undefined) response.publishAt = instantOf(publishAt)!;
   return response;
 }
 
 function parseTaken(taken: unknown[]): LiveCompetitionTaken[] | null {
   const list: LiveCompetitionTaken[] = [];
   for (const t of taken) {
-    if (!isRecord(t) || typeof t.course !== "string" || typeof t.competition !== "string") return null;
+    if (
+      !isRecord(t) ||
+      typeof t.course !== "string" ||
+      typeof t.competition !== "string"
+    )
+      return null;
     if (t.owned !== undefined && typeof t.owned !== "boolean") return null;
-    const item: LiveCompetitionTaken = { course: t.course, competition: t.competition };
+    const item: LiveCompetitionTaken = {
+      course: t.course,
+      competition: t.competition,
+    };
     if (t.owned !== undefined) item.owned = t.owned;
     list.push(item);
   }
@@ -258,7 +345,9 @@ function parseTaken(taken: unknown[]): LiveCompetitionTaken[] | null {
  * Reads the body of a `409` answer; null if it is not one. A missing or unreadable `taken`
  * (older sites) reads as empty.
  */
-export function parseLiveCompetitionConflict(x: unknown): LiveCompetitionConflict | null {
+export function parseLiveCompetitionConflict(
+  x: unknown,
+): LiveCompetitionConflict | null {
   if (!isRecord(x) || typeof x.error !== "string" || !x.error) return null;
   const taken = Array.isArray(x.taken) ? parseTaken(x.taken) : null;
   return { error: x.error, taken: taken ?? [] };
@@ -271,7 +360,8 @@ export function parseLiveCompetitionConflict(x: unknown): LiveCompetitionConflic
 export function normaliseLiveCompetitionCode(s: string): string | null {
   const c = s.trim().toUpperCase();
   if (c.length !== LIVE_COMPETITION_CODE_LENGTH) return null;
-  for (const ch of c) if (!LIVE_COMPETITION_CODE_ALPHABET.includes(ch)) return null;
+  for (const ch of c)
+    if (!LIVE_COMPETITION_CODE_ALPHABET.includes(ch)) return null;
   return c;
 }
 
@@ -297,7 +387,11 @@ const ACCOUNT_MAX = 254;
  * app `app` running at `returnOrigin`, the origin the page sends its message to. Throws on a
  * bad `origin`.
  */
-export function liveLinkUrl(origin: string, app: LiveLinkApp, returnOrigin: string): string {
+export function liveLinkUrl(
+  origin: string,
+  app: LiveLinkApp,
+  returnOrigin: string,
+): string {
   return `${new URL(origin).origin}${LIVE_LINK_PATH}?app=${app}&origin=${encodeURIComponent(returnOrigin)}`;
 }
 
@@ -316,7 +410,11 @@ export interface LiveLinkMessage {
 }
 
 /** Builds the message the link page posts for `app`, the account's `key` and e-mail `account`. */
-export function liveLinkMessage(app: LiveLinkApp, key: string, account: string): LiveLinkMessage {
+export function liveLinkMessage(
+  app: LiveLinkApp,
+  key: string,
+  account: string,
+): LiveLinkMessage {
   return { type: "cf-live-link", v: 1, app, key, account };
 }
 
@@ -329,13 +427,22 @@ export function parseLiveLinkMessage(x: unknown): LiveLinkMessage | null {
   if (!isRecord(x) || x.type !== "cf-live-link" || x.v !== 1) return null;
   if (x.app !== "run" && x.app !== "course") return null;
   if (typeof x.key !== "string" || !KEY_PATTERN.test(x.key)) return null;
-  if (typeof x.account !== "string" || x.account.length < 1 || x.account.length > ACCOUNT_MAX) return null;
+  if (
+    typeof x.account !== "string" ||
+    x.account.length < 1 ||
+    x.account.length > ACCOUNT_MAX
+  )
+    return null;
   return liveLinkMessage(x.app, x.key, x.account);
 }
 
 /** The headers of a request: JSON, and `Authorization: Bearer <key>` when the app is linked. */
-export function liveCompetitionHeaders(key: string | null): Record<string, string> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+export function liveCompetitionHeaders(
+  key: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
   if (key) headers.Authorization = "Bearer " + key;
   return headers;
 }
@@ -344,7 +451,9 @@ export function liveCompetitionHeaders(key: string | null): Record<string, strin
  * Site side: the key in an `Authorization` header (`Bearer <key>`), or null when the header
  * is missing or is not a well-formed key.
  */
-export function parseLiveCompetitionKey(authorization: string | null): string | null {
+export function parseLiveCompetitionKey(
+  authorization: string | null,
+): string | null {
   if (!authorization?.startsWith("Bearer ")) return null;
   const key = authorization.slice(7);
   return KEY_PATTERN.test(key) ? key : null;

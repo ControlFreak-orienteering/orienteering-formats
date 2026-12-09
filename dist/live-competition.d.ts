@@ -18,6 +18,13 @@
  * first day (`YYYY-MM-DD`). The site sets the organiser on a new competition and on an
  * existing one when given, and the date on a new competition and on one without a date (a
  * date set at the first start or by the owner stays). Absent: unchanged.
+ * `publishAt` (since v0.33.0) is an ISO 8601 instant at which a hidden competition (results not
+ * published) publishes itself: "hidden until" a day, for courses tried out before a race. On
+ * the site a competition whose results are not published is hidden: not listed, and neither it
+ * nor its results shown to anyone but its owner. `null` clears the time; absent leaves it.
+ * The answer's `publishAt` says what holds. {@link liveCompetitionPublished} tells whether a
+ * competition counts as published now; {@link livePublishAtDay} gives midnight at the start of
+ * a day in the creator's time zone.
  * Courses that already belong to another competition are left there and listed in `taken`.
  * The site no longer sends an admin code (since v0.20.0); the code fields stay for v0.19.0
  * readers.
@@ -76,6 +83,11 @@ export interface LiveCompetitionRequest {
      * already has. Absent: unchanged.
      */
     date?: string;
+    /**
+     * When the hidden competition publishes itself, an ISO 8601 instant, or `null` for never
+     * by itself (since v0.33.0). Absent: unchanged.
+     */
+    publishAt?: string | null;
 }
 /** What a request may say about the competition besides its name and courses (since v0.22.0). */
 export interface LiveCompetitionDetails {
@@ -83,6 +95,8 @@ export interface LiveCompetitionDetails {
     organiser?: string;
     /** The first day, `YYYY-MM-DD`; dropped when it is not a real day. */
     date?: string;
+    /** See {@link LiveCompetitionRequest.publishAt}; dropped when it is not an instant. */
+    publishAt?: string | null;
 }
 /** A course the site left in another competition. */
 export interface LiveCompetitionTaken {
@@ -125,11 +139,26 @@ export interface LiveCompetitionResponse {
      * v0.20.0). Missing from older sites.
      */
     published?: boolean;
+    /**
+     * When the competition publishes itself, an ISO 8601 instant, or `null` (since v0.33.0).
+     * Missing from older sites.
+     */
+    publishAt?: string | null;
     /** What the site did. */
     outcome: LiveCompetitionOutcome;
     /** Courses left in other competitions; empty when none. */
     taken: LiveCompetitionTaken[];
 }
+/**
+ * Whether a competition counts as published at `now` (ms since 1970): its results are
+ * published, or its `publishAt` has passed.
+ */
+export declare function liveCompetitionPublished(published: boolean, publishAt: string | null | undefined, now?: number): boolean;
+/**
+ * `publishAt` for "hidden until this day": midnight at the start of the day `YYYY-MM-DD` in
+ * the time zone this code runs in, the creator's. Null when it is not a real day.
+ */
+export declare function livePublishAtDay(day: string): string | null;
 /**
  * Builds a request. Each course may be a whole Run link or only its data: everything up to
  * and including the first `#` is cut, the rest trimmed, empty ones dropped and repeats

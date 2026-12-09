@@ -228,6 +228,12 @@ ControlFreak Course create or update a competition on ControlFreak Live without 
   on a new competition and on an existing one when given, and the date on a new competition
   and on one without a date. A value that is not usable is dropped, not refused; absent means
   unchanged. Build with `liveCompetitionRequest(name, courses, publish, { organiser, date })`.
+- **Hidden until a day** (since v0.33.0): on the site a competition whose results are not
+  published is hidden — not listed, and neither it nor its results shown to anyone but its
+  owner. `publishAt` (an ISO 8601 instant) makes a hidden one publish itself then; `null`
+  clears it, absent leaves it. Send it with `publish: false`. `livePublishAtDay("YYYY-MM-DD")`
+  gives midnight at the start of the day in the creator's time zone, and
+  `liveCompetitionPublished(published, publishAt, now)` whether it counts as published now.
 - **Linking an app to a Live account** (since v0.20.0): the app opens
   `liveLinkUrl(origin, app, returnOrigin)`, `{origin}/koppla?app=<run|course>&origin=<returnOrigin>`
   (`LIVE_LINK_PATH`). After sign-in the page posts a `LiveLinkMessage`
