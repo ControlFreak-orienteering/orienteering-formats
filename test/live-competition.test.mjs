@@ -20,6 +20,8 @@ import {
   parseLiveCompetitionRequest,
   parseLiveCompetitionConflict,
   parseLiveCompetitionResponse,
+  liveCompetitionPublished,
+  livePublishAtDay,
 } from "../dist/live-competition.js";
 
 test("constants", () => {
@@ -235,4 +237,44 @@ test("request: organiser and date are set only when usable and survive the parse
   }
   // Ett oanvändbart fält släpps; begäran godtas ändå.
   assert.deepEqual(parseLiveCompetitionRequest({ ...base, organiser: 5, date: "igår" }), base);
+});
+
+test("request: publishAt publishes a hidden competition by itself at a time, or clears it (null)", () => {
+  const at = liveCompetitionRequest("T", ["a"], false, { publishAt: "2026-12-14T23:00:00+00:00" });
+  assert.equal(at.publishAt, "2026-12-14T23:00:00.000Z");
+  assert.deepEqual(parseLiveCompetitionRequest(JSON.parse(JSON.stringify(at))), at);
+  const cleared = liveCompetitionRequest("T", ["a"], false, { publishAt: null });
+  assert.equal(cleared.publishAt, null);
+  assert.deepEqual(parseLiveCompetitionRequest(JSON.parse(JSON.stringify(cleared))), cleared);
+  assert.equal("publishAt" in liveCompetitionRequest("T", ["a"], false), false);
+  // Something else is dropped, not refused.
+  for (const bad of ["igår", 5, "2026-13-40T00:00:00Z", "", "forever"]) {
+    const parsed = parseLiveCompetitionRequest({ v: 1, name: "T", courses: ["a"], publishAt: bad });
+    assert.equal("publishAt" in parsed, false, String(bad));
+  }
+});
+
+test("response: publishAt is read back, and a wrong one refuses the answer", () => {
+  const ok = { id: "abcd2345ef", url: "https://live.controlfreak.se/t/abcd2345ef", outcome: "created", taken: [] };
+  for (const publishAt of ["2026-12-14T23:00:00.000Z", null]) {
+    assert.deepEqual(parseLiveCompetitionResponse({ ...ok, publishAt }), { ...ok, publishAt });
+  }
+  assert.deepEqual(parseLiveCompetitionResponse(ok), ok);
+  assert.equal(parseLiveCompetitionResponse({ ...ok, publishAt: 5 }), null);
+  assert.equal(parseLiveCompetitionResponse({ ...ok, publishAt: "snart" }), null);
+});
+
+test("published: when the results are, or once publishAt has passed", () => {
+  const t = Date.parse("2026-12-14T23:00:00.000Z");
+  assert.equal(liveCompetitionPublished(true, null, t), true);
+  assert.equal(liveCompetitionPublished(false, null, t), false);
+  assert.equal(liveCompetitionPublished(false, "2026-12-14T23:00:00.000Z", t - 1), false);
+  assert.equal(liveCompetitionPublished(false, "2026-12-14T23:00:00.000Z", t), true);
+  assert.equal(liveCompetitionPublished(false, undefined, t), false);
+});
+
+test("publish at a day: midnight at its start, in the creator's own time zone", () => {
+  assert.equal(livePublishAtDay("2026-12-15"), new Date(2026, 11, 15).toISOString());
+  assert.equal(livePublishAtDay("2026-02-30"), null);
+  assert.equal(livePublishAtDay("15/12"), null);
 });
