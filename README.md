@@ -105,7 +105,8 @@ Both files hold the same JSON object (the *envelope*):
 - **Start check** (`writeStartCheck`, `readStartCheck`), format `cf-startcheck` (since
   v0.35.0): what the start officials marked on the start clock, sent back to ControlFreak
   Event when the start is over. Only runners that differ from the start list: `dns: true`
-  (did not start) and `newCard` (started with another card than `card`). Each row has
+  (did not start), `newCard` (started with another card than `card`) and `newTime` (a late
+  start: when the runner actually started, "HH:MM:SS"). Each row has
   `name` and, as on the start list, `id`, `class`, `time` and `card`, so the receiver can
   match it on the id, or on name, class and time when the list had no ids.
 - **Clock code** (`writeClockCode`, `readClockCode`, `ClockSampler`): a QR code with the
@@ -131,6 +132,7 @@ const received = readStartList(await collector.payload());
 // Back from the start: only who did not start and who changed card.
 const back = await encodeFrames(writeStartCheck({ createdAt, competition, runners: [
   { id: "4f1c…", name: "Anna Ek", class: "D21", time: "10:02:00", card: 123456, newCard: 2034567 },
+  { id: "c7d2…", name: "Cia Dahl", class: "D21", time: "10:04:00", newTime: "10:09:00" },
 ] }));
 const check = readStartCheck(await otherCollector.payload());
 

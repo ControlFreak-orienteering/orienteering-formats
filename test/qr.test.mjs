@@ -140,6 +140,7 @@ const check = {
       newCard: 2034567,
     },
     { name: "Bo Berg", class: "H21", time: "10:02:00", dns: true },
+    { id: "runner-3", name: "Cia Dahl", class: "D21", time: "10:04:00", newTime: "10:09:30" },
   ],
 };
 
@@ -162,12 +163,16 @@ test("a start check leaves out rows with nothing to change, and reads later vers
       { name: "Bara avprickad", started: true },
       { name: "", dns: true },
       { name: "Fel bricka", newCard: -3 },
-      { name: "Cia Dahl", time: "10:04", dns: true, note: "sjuk" },
+      { name: "Cia Dahl", time: "10:04", dns: true, newTime: "10:06", note: "sjuk" },
+      { name: "Dan Ek", time: "10:05:00", newTime: "10:07" },
+      { name: "Fel tid", newTime: "25:00" },
       "not a runner",
     ],
   });
   assert.deepEqual(readStartCheck(later).runners, [
+    // Did not start wins over a late start, which then has no start to change.
     { name: "Cia Dahl", time: "10:04:00", dns: true },
+    { name: "Dan Ek", time: "10:05:00", newTime: "10:07:00" },
   ]);
 });
 

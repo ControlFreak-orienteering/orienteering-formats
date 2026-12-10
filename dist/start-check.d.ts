@@ -6,8 +6,9 @@
  * The start clock gets its start list from ControlFreak Event (`cf-startlist`, see
  * `start-list.ts`). At the start the officials tick off the runners. What Event needs back
  * is only what differs from its own list: runners who did not start (ej start) and runners
- * who start with another card than the one entered (changed card number). Runners who
- * started as planned are not sent.
+ * who start with another card than the one entered (changed card number), and runners who
+ * started later than their start time (late start, sen start). Runners who started as
+ * planned are not sent.
  *
  * JSON with a format name and a version, like the start list:
  *
@@ -20,7 +21,9 @@
  *   "runners": [
  *     { "id": "4f1c…", "name": "Anna Ek", "class": "D21", "time": "10:02:00",
  *       "card": 123456, "newCard": 2034567 },
- *     { "id": "9a0b…", "name": "Bo Berg", "class": "H21", "time": "10:03:00", "dns": true }
+ *     { "id": "9a0b…", "name": "Bo Berg", "class": "H21", "time": "10:03:00", "dns": true },
+ *     { "id": "c7d2…", "name": "Cia Dahl", "class": "D21", "time": "10:04:00",
+ *       "newTime": "10:09:00" }
  *   ]
  * }
  * ```
@@ -32,7 +35,11 @@
  *   so the receiver can show what was there and match without an id.
  * - `newCard` is the card number the runner starts with, when it is not `card`.
  * - `dns: true` means the runner did not start.
- * - A row has `newCard`, `dns` or both; rows with neither are left out by the reader.
+ * - `newTime` ("HH:MM:SS", clock time) is when the runner actually started, for a late
+ *   start. The receiver replaces the runner's start time with it.
+ * - A row has at least one of `newCard`, `dns` and `newTime`; rows with none are left out
+ *   by the reader. A row with `dns` should not have `newTime`; a reader keeps `dns` and
+ *   drops `newTime` if both come.
  *   Later versions only add fields, and readers ignore fields they do not know.
  */
 /** The format's name in the file. */
@@ -54,6 +61,8 @@ export interface StartCheckRunner {
     newCard?: number;
     /** The runner did not start (ej start). */
     dns?: boolean;
+    /** When the runner actually started, for a late start (sen start), "HH:MM:SS". */
+    newTime?: string;
 }
 /** A start check as written and read. */
 export interface StartCheck {
@@ -69,13 +78,14 @@ export interface StartCheck {
 /**
  * Writes a start check as JSON text, e.g. to send as a QR film.
  *
- * @param check - The check; only runners with `newCard` or `dns` need to be given.
+ * @param check - The check; only runners with `newCard`, `dns` or `newTime` need to be
+ *   given.
  */
 export declare function writeStartCheck(check: StartCheck): string;
 /**
  * Reads a start check written by {@link writeStartCheck}, by this or a later version.
- * Rows without a name, or with neither a valid `newCard` nor `dns`, are left out rather
- * than failing the check.
+ * Rows without a name, or with none of a valid `newCard`, `dns` and a valid `newTime`, are
+ * left out rather than failing the check. "HH:MM" times are read as "HH:MM:00".
  *
  * @throws {@link FormatError} `wrong-format` if the text is not a start check, or
  *   `unreadable` if it is one but damaged.
