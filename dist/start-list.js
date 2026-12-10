@@ -13,7 +13,8 @@
  *   "competition": { "name": "Vårspringet", "date": "2026-10-18" },
  *   "runners": [
  *     { "time": "10:02:00", "name": "Anna Ek", "club": "OK Ravinen", "class": "D21",
- *       "card": 123456, "start": "S1", "course": "Bana 3", "late": false }
+ *       "card": 123456, "start": "S1", "course": "Bana 3", "late": false,
+ *       "id": "4f1c…" }
  *   ]
  * }
  * ```
@@ -25,6 +26,9 @@
  *   still reads here. A list whose version is newer than this reader knows is still read
  *   if its rows look as expected.
  * - Vacancies and runners without a start time are left out by the sender.
+ * - `id` (since v0.35.0) is the runner's id in the sending program, so that what the start
+ *   clock marks at the start (see `start-check.ts`) can be matched back to the same runner
+ *   even when the card number changed. Opaque text; readers must not interpret it.
  */
 import { FormatError } from "./errors.js";
 /** The format's name in the file. */
@@ -90,6 +94,9 @@ export function readStartList(json) {
             runner.course = course;
         if (row["late"] === true)
             runner.late = true;
+        const id = text(row["id"]);
+        if (id)
+            runner.id = id;
         runners.push(runner);
     }
     return {
