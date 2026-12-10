@@ -100,19 +100,41 @@ Both files hold the same JSON object (the *envelope*):
   for the start clock. Each runner has `time` ("HH:MM:SS") and `name`, and optionally
   `club`, `class`, `card`, `start`, `course` and `late`. Later versions only add fields, and
   the reader ignores what it does not know, so a start clock keeps reading lists from newer
-  versions of ControlFreak Event.
+  versions of ControlFreak Event. Since v0.35.0 a runner can also carry `id`, the runner's
+  id in ControlFreak Event, so that the start check below can name the runner.
+- **Start check** (`writeStartCheck`, `readStartCheck`), format `cf-startcheck` (since
+  v0.35.0): what the start officials marked on the start clock, sent back to ControlFreak
+  Event when the start is over. Only runners that differ from the start list: `dns: true`
+  (did not start), `newCard` (started with another card than `card`) and `newTime` (a late
+  start: when the runner actually started, "HH:MM:SS"). Each row has
+  `name` and, as on the start list, `id`, `class`, `time` and `card`, so the receiver can
+  match it on the id, or on name, class and time when the list had no ids.
 - **Clock code** (`writeClockCode`, `readClockCode`, `ClockSampler`): a QR code with the
   sender's time (`CFT1|<milliseconds since 1970>`), redrawn several times a second, so that
   the start clock can set itself to ControlFreak Event's clock. `ClockSampler` keeps the code
   that arrived with the least delay; its `offsetMs` is what to add to the receiver's clock.
 
 ```ts
-import { encodeFrames, FrameCollector, readStartList, writeStartList } from "orienteering-formats/qr";
+import {
+  encodeFrames,
+  FrameCollector,
+  readStartCheck,
+  readStartList,
+  writeStartCheck,
+  writeStartList,
+} from "orienteering-formats/qr";
 
 const frames = await encodeFrames(writeStartList(list)); // show these as QR codes
 const collector = new FrameCollector();
 collector.add(textFromCamera); // until collector.complete()
 const received = readStartList(await collector.payload());
+
+// Back from the start: only who did not start and who changed card.
+const back = await encodeFrames(writeStartCheck({ createdAt, competition, runners: [
+  { id: "4f1c…", name: "Anna Ek", class: "D21", time: "10:02:00", card: 123456, newCard: 2034567 },
+  { id: "c7d2…", name: "Cia Dahl", class: "D21", time: "10:04:00", newTime: "10:09:00" },
+] }));
+const check = readStartCheck(await otherCollector.payload());
 
 // Clock code: the sender redraws writeClockCode(Date.now()) about ten times a second.
 const sampler = new ClockSampler();

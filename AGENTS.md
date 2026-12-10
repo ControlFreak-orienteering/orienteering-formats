@@ -5,8 +5,8 @@ This repository is **public**. Never commit secrets, keys or user data.
 - Code and comments are in English, and every exported function and type has a JSDoc
   comment.
 - Keep the package small. It holds only file formats, the types they need, the map
-  reader that draws map files as SVG (`src/map/`, its own entry point), the QR film
-  start list and clock code (`orienteering-formats/qr`), the course link for virtual
+  reader that draws map files as SVG (`src/map/`, its own entry point), the QR film,
+  start list, start check and clock code (`orienteering-formats/qr`), the course link for virtual
   controls (`orienteering-formats/run`), the live results protocol
   (`orienteering-formats/cf-live`), the live punches from ControlFreak Run
   (`orienteering-formats/run-live`), the live competitions made from QR codes

@@ -7,9 +7,12 @@ import {
   FRAME_PREFIX,
   FrameCollector,
   readClockCode,
+  readStartCheck,
   readStartList,
+  START_CHECK_FORMAT,
   START_LIST_FORMAT,
   writeClockCode,
+  writeStartCheck,
   writeStartList,
 } from "../dist/qr.js";
 
@@ -114,4 +117,69 @@ test("the clock sampler keeps the code with the least delay", () => {
   sampler.add(writeClockCode(10_100), 10_100 - truth + 130);
   assert.equal(sampler.add("https://example.com", 0), false);
   assert.deepEqual(sampler.offset(), { offsetMs: truth - 30, samples: 3 });
+});
+
+test("a start list keeps the runner's id from the sending program", () => {
+  const withId = {
+    ...list,
+    runners: [{ time: "10:00:00", name: "Anna Ek", id: "runner-1" }],
+  };
+  assert.deepEqual(readStartList(writeStartList(withId)), withId);
+});
+
+const check = {
+  createdAt: "2026-10-18T11:05:00.000Z",
+  competition: { name: "Vårspringet", date: "2026-10-18" },
+  runners: [
+    {
+      id: "runner-1",
+      name: "Anna Ek",
+      class: "D21",
+      time: "10:00:00",
+      card: 123456,
+      newCard: 2034567,
+    },
+    { name: "Bo Berg", class: "H21", time: "10:02:00", dns: true },
+    { id: "runner-3", name: "Cia Dahl", class: "D21", time: "10:04:00", newTime: "10:09:30" },
+  ],
+};
+
+test("a start check reads back as it was written, also through a QR film", async () => {
+  const text = writeStartCheck(check);
+  assert.equal(JSON.parse(text).format, START_CHECK_FORMAT);
+  assert.deepEqual(readStartCheck(text), check);
+  const collector = new FrameCollector();
+  for (const frame of await encodeFrames(text)) collector.add(frame);
+  assert.deepEqual(readStartCheck(await collector.payload()), check);
+});
+
+test("a start check leaves out rows with nothing to change, and reads later versions", () => {
+  const later = JSON.stringify({
+    format: START_CHECK_FORMAT,
+    version: 4,
+    createdAt: "2026-10-18T11:05:00.000Z",
+    competition: { name: "Vårspringet", date: "2026-10-18" },
+    runners: [
+      { name: "Bara avprickad", started: true },
+      { name: "", dns: true },
+      { name: "Fel bricka", newCard: -3 },
+      { name: "Cia Dahl", time: "10:04", dns: true, newTime: "10:06", note: "sjuk" },
+      { name: "Dan Ek", time: "10:05:00", newTime: "10:07" },
+      { name: "Fel tid", newTime: "25:00" },
+      "not a runner",
+    ],
+  });
+  assert.deepEqual(readStartCheck(later).runners, [
+    // Did not start wins over a late start, which then has no start to change.
+    { name: "Cia Dahl", time: "10:04:00", dns: true },
+    { name: "Dan Ek", time: "10:05:00", newTime: "10:07:00" },
+  ]);
+});
+
+test("a start check refuses other texts", () => {
+  assert.throws(() => readStartCheck("nope"), { code: "wrong-format" });
+  assert.throws(() => readStartCheck(writeStartList(list)), { code: "wrong-format" });
+  assert.throws(() => readStartCheck(JSON.stringify({ format: START_CHECK_FORMAT })), {
+    code: "unreadable",
+  });
 });
