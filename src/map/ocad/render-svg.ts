@@ -606,7 +606,16 @@ function renderLineDecorations(
       primary = dashes.gapCentres;
       secondary = dashes.unitCentres;
     } else {
-      primary = laySymbols(track, mainLength, Math.max(0, endLength), spread, true);
+      primary = laySymbols(
+        track,
+        mainLength,
+        Math.max(0, endLength),
+        spread,
+        true,
+        0,
+        length,
+        endLength > 0 ? 0.5 : DOT_ROUND_UP,
+      );
       secondary = primary.slice(1).map((at, i) => (at + primary[i]!) / 2);
     }
     // Even the shortest line shows what kind of line it is.
@@ -679,6 +688,19 @@ function renderLineDecorations(
 }
 
 /**
+ * A row of symbols without end lengths, such as a dotted boundary, gets one
+ * more when this much of a spacing is left over, not half. Measured on 200
+ * boundaries on two maps exported from OCAD; with end lengths, half is right.
+ */
+const DOT_ROUND_UP = 0.6;
+
+/**
+ * OCAD draws a dashed line shorter than this (1.3 mm on the map) without the
+ * gap its symbol asks for. Measured: none at 1.31 mm and below, one at 1.32.
+ */
+const SHORTEST_DASHED = 131.5;
+
+/**
  * The dash pattern of a line symbol, or null when it is not dashed.
  *
  * OCAD builds a line of main lengths with main gaps between, and an end length
@@ -699,7 +721,7 @@ function dashPattern(symbol: LineSymbol): DashPattern | null {
     unit: unit(mainLength, secondaryGap),
     gap: Math.max(0, mainGap),
     ...(endLength > 0 ? { end: unit(endLength, endGap) } : {}),
-    centreClosure: true,
+    ...(symbol.minGaps === undefined ? {} : { minGaps: { count: symbol.minGaps, from: SHORTEST_DASHED } }),
   };
 }
 
