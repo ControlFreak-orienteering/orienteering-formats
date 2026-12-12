@@ -122,3 +122,69 @@ describe("laySymbols", () => {
     expect(at).toEqual([0, 100, 200, 300, 400]);
   });
 });
+
+// Lengths and gap positions measured on maps exported from OCAD (form lines,
+// 2 mm dashes and 0.2 mm gaps, in hundredths of a millimetre).
+describe("laySymbols with a later rounding up", () => {
+  it("adds a symbol only when enough of a spacing is left over", () => {
+    const count = (length: number) =>
+      laySymbols(track([[0, 0], [length, 0]]), 45, 0, 0, true, 0, length, 0.6)
+        .length;
+    expect(count(45 * 17.5)).toBe(18);
+    expect(count(45 * 17.7)).toBe(19);
+  });
+});
+
+describe("layDashes with OCAD's rule for short lines", () => {
+  const ocad: DashPattern = {
+    unit: { dashes: [200], gaps: [] },
+    gap: 20,
+    minGaps: { count: 1, from: 131.5 },
+  };
+  const gaps = (line: ReturnType<typeof track>, pattern = ocad) =>
+    layDashes(line, pattern).gapCentres.map(Math.round);
+
+  it("gives a line shorter than its dash a gap in the middle", () => {
+    expect(gaps(track([[0, 0], [199, 0]]))).toEqual([100]);
+    expect(gaps(track([[0, 0], [287, 0]]))).toEqual([144]);
+  });
+
+  it("leaves a very short line whole, and any line with no gap asked for", () => {
+    expect(gaps(track([[0, 0], [116, 0]]))).toEqual([]);
+    expect(
+      gaps(track([[0, 0], [199, 0]]), {
+        ...ocad,
+        minGaps: { count: 0, from: 131.5 },
+      }),
+    ).toEqual([]);
+  });
+
+  it("puts the one gap in the longest part between two points", () => {
+    const one = gaps(track([[0, 0], [109, 0, "dash"], [201, 0]]));
+    expect(one).toHaveLength(1);
+    expect(Math.abs(one[0]! - 66)).toBeLessThan(6);
+    expect(
+      gaps(track([[0, 0], [207, 0, "corner"], [303, 0]])),
+    ).toEqual([104]);
+  });
+
+  it("puts one in each of two parts nearly as long", () => {
+    const [a, b, ...rest] = gaps(
+      track([[0, 0], [133, 0, "dash"], [276, 0]]),
+    );
+    expect(rest).toEqual([]);
+    expect(Math.abs(a! - 81)).toBeLessThan(6);
+    expect(Math.abs(b! - 185)).toBeLessThan(6);
+  });
+
+  it("starts in the middle of a dash at a dash point on the line's end", () => {
+    const at = gaps(track([[0, 0, "dash"], [715, 0]]), {
+      ...ocad,
+      gap: 25,
+    });
+    [107, 314, 524].forEach((ref, i) =>
+      expect(Math.abs(at[i]! - ref)).toBeLessThan(6),
+    );
+    expect(at).toHaveLength(3);
+  });
+});

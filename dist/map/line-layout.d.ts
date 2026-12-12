@@ -87,6 +87,18 @@ export interface DashPattern {
     lineEnd?: DashUnit;
     /** Centre a dash where a closed line's ends meet, as at a dash point. */
     centreClosure?: boolean;
+    /**
+     * OCAD's rule for short lines, so that a short dashed line does not pass for
+     * a solid one: a part between two marks has a gap as long as its dashes are
+     * at least half their length, and when the line has fewer gaps than this, its
+     * longest parts get one however short the dashes become. A line shorter than
+     * `from` is left whole all the same. Absent: a part is
+     * drawn whole when that is the closer fit.
+     */
+    minGaps?: {
+        count: number;
+        from: number;
+    };
 }
 /** Where a line's dashes are, and the places its symbols can stand. */
 export interface DashLayout {
@@ -118,9 +130,10 @@ export declare function runPath(track: Track, [from, to]: [number, number]): Pat
  *
  * @param spread - The length of a group of symbols standing together; the
  * places are the groups' middles, and `spacing` and `end` are counted from their edges.
+ * @param roundUp - How much of a spacing must be left over for one more symbol.
  * @param always - Put one symbol in the middle of a part too short for the pattern.
  */
-export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number): number[];
+export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number, roundUp?: number): number[];
 /** The places of `count` symbols standing `distance` apart, centred on each of `centres`. */
 export declare function grouped(centres: number[], count: number, distance: number, length: number): number[];
 /**

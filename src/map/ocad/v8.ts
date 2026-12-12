@@ -232,7 +232,8 @@ function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
   const mainGap = reader.smallInt();
   const secondaryGap = reader.smallInt();
   const endGap = reader.smallInt();
-  reader.smallInt(); // minimum length of a symbol-decorated line
+  // Stored as one less: −1 is none, 0 at least one gap or symbol, 1 two.
+  const minGaps = Math.max(0, reader.smallInt() + 1);
   const primaryCount = reader.smallInt();
   const primaryDistance = reader.smallInt();
 
@@ -292,6 +293,7 @@ function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
     lineWidth,
     lineStyle,
     dashed: { mainLength, mainGap, secondaryGap, endLength, endGap },
+    minGaps,
     ...(startOffset > 0 || endOffset > 0
       ? {
           offsets: {

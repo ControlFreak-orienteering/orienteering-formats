@@ -86,6 +86,8 @@ export interface LineSymbol extends SymbolBase {
     endLength: number;
     endGap: number;
   };
+  /** The fewest main gaps a line has, however short it is. Absent = no such rule. */
+  minGaps?: number;
   /** How far from its first and last point the line starts and stops; the length of pointed ends. */
   offsets?: { start: number; end: number };
   doubleLine?: {

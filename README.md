@@ -518,7 +518,9 @@ try {
   ends with a dash and the dashes fit the corner and dash points the mapper set; the
   symbols along a line (a cliff's tags, a fence's ticks, dotted boundaries, pylons);
   pointed ends; and dashed side lines. Dashes are pieces of the path, not a
-  `stroke-dasharray`. Not drawn: OCAD's tapering lines, its hidden side lines on part of
+  `stroke-dasharray`. Since v0.38.0 short dashed lines in OCAD files get the gap OCAD
+  gives them (a form line of 2 mm was drawn solid), checked against maps exported from
+  OCAD. Not drawn: OCAD's tapering lines, its hidden side lines on part of
   a double line, and text along a line.
 - **`.omap` files need a `DOMParser`.** Browsers have one; elsewhere pass `parseXml`
   (e.g. from `@xmldom/xmldom`).

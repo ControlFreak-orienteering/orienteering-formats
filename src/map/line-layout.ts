@@ -233,6 +233,15 @@ export interface DashPattern {
   lineEnd?: DashUnit;
   /** Centre a dash where a closed line's ends meet, as at a dash point. */
   centreClosure?: boolean;
+  /**
+   * OCAD's rule for short lines, so that a short dashed line does not pass for
+   * a solid one: a part between two marks has a gap as long as its dashes are
+   * at least half their length, and when the line has fewer gaps than this, its
+   * longest parts get one however short the dashes become. A line shorter than
+   * `from` is left whole all the same. Absent: a part is
+   * drawn whole when that is the closer fit.
+   */
+  minGaps?: { count: number; from: number };
 }
 
 /** Where a line's dashes are, and the places its symbols can stand. */
@@ -247,6 +256,12 @@ export interface DashLayout {
 }
 
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+
+/**
+ * Parts this close to the longest one in length get a gap along with it, see
+ * `DashPattern.minGaps`. Measured on maps exported from OCAD.
+ */
+const ALIKE = 0.86;
 
 /** No line has this many dashes: a pattern that would is nonsense in the file. */
 const MAX_UNITS = 20000;
@@ -285,10 +300,16 @@ export function layDashes(
         track.endMark ??
         (pattern.centreClosure ? "dash" : "end"))
       : "end";
+  // With OCAD's rules a dash point counts on the end of an open line too: the
+  // line starts or stops in the middle of a dash.
+  const ownEnd = (mark: Mark | undefined, here: boolean) =>
+    !track.closed && here && mark === "dash" && pattern.minGaps !== undefined
+      ? mark
+      : closure;
   const stops: { at: number; mark: Mark | "end" }[] = [
-    { at: from, mark: closure },
+    { at: from, mark: ownEnd(track.startMark, from <= 0) },
     ...track.marks.filter((m) => m.at > from && m.at < to),
-    { at: to, mark: closure },
+    { at: to, mark: ownEnd(track.endMark, to >= track.length) },
   ];
 
   const addRun = (a: number, b: number) => {
@@ -297,29 +318,47 @@ export function layDashes(
     else out.runs.push([a, b]);
   };
 
-  for (let i = 1; i < stops.length; i++) {
-    const start = stops[i - 1]!;
-    const stop = stops[i]!;
+  const parts = stops.slice(1).flatMap((stop, k) => {
+    const start = stops[k]!;
     const length = stop.at - start.at;
-    if (!(length > 0)) continue;
+    if (!(length > 0)) return [];
     const startHalf = canCentre && start.mark === "dash";
     const stopHalf = canCentre && stop.mark === "dash";
-    const units = fitUnits(
-      length,
-      startHalf
-        ? half
-        : start.mark === "end" && i === 1
-          ? (pattern.lineStart ?? end)
-          : end,
-      stopHalf
-        ? half
-        : stop.mark === "end"
-          ? (pattern.lineEnd ?? end)
-          : end,
-      unit,
-      gap,
-    );
+    const first = startHalf
+      ? half
+      : start.mark === "end" && k === 0
+        ? (pattern.lineStart ?? end)
+        : end;
+    const last = stopHalf
+      ? half
+      : stop.mark === "end"
+        ? (pattern.lineEnd ?? end)
+        : end;
+    const fit = (least: number) =>
+      fitUnits(length, first, last, unit, gap, least);
+    const dashes = sum(first.dashes) + sum(last.dashes);
+    return [{ start, length, startHalf, stopHalf, dashes, fit, units: fit(1) }];
+  });
+  // Units of several dashes have gaps of their own, also when one stands alone.
+  if (pattern.minGaps !== undefined && canCentre && gap > 0) {
+    for (const part of parts)
+      if (part.units.length === 1 && part.length - gap >= part.dashes / 2)
+        part.units = part.fit(2);
+    const wanted = track.length >= pattern.minGaps.from ? pattern.minGaps.count : 0;
+    const count = () =>
+      parts.reduce((n, part) => n + part.units.length - 1, 0);
+    if (parts.length === 1 && count() < wanted)
+      parts[0]!.units = parts[0]!.fit(wanted + 1);
+    while (count() < wanted) {
+      const solid = parts.filter((p) => p.units.length === 1 && p.length > gap);
+      if (!solid.length) break;
+      const longest = Math.max(...solid.map((p) => p.length));
+      for (const part of solid)
+        if (part.length >= ALIKE * longest) part.units = part.fit(2);
+    }
+  }
 
+  for (const { start, startHalf, stopHalf, units } of parts) {
     if (startHalf) {
       // The dash that the part before ended with: counted once, here.
       out.dashCentres.push(start.at);
@@ -362,13 +401,18 @@ export function layDashes(
   return out;
 }
 
-/** The units that fill `length`, stretched or shrunk to fit; a single solid one if it is too short. */
+/**
+ * The units that fill `length`, stretched or shrunk to fit; a single solid one if it is too short.
+ *
+ * @param least - At least this many units, however short their dashes get, if there is room for the gaps.
+ */
 function fitUnits(
   length: number,
   first: DashUnit,
   last: DashUnit,
   unit: DashUnit,
   gap: number,
+  least: number,
 ): DashUnit[] {
   const solid: DashUnit[] = [{ dashes: [length], gaps: [] }];
   const unitDashes = sum(unit.dashes);
@@ -386,8 +430,11 @@ function fitUnits(
   if (exact > MAX_UNITS) return solid;
   let n = 0;
   let best = Infinity;
-  for (const candidate of [Math.floor(exact), Math.ceil(exact)]) {
-    if (candidate < 0) continue;
+  const fewest = Math.max(0, least - 2);
+  for (const candidate of [
+    Math.max(fewest, Math.floor(exact)),
+    Math.max(fewest, Math.ceil(exact)),
+  ]) {
     const s = stretch(candidate);
     const off = s > 0 ? Math.abs(Math.log(s)) : Infinity;
     if (off < best) {
@@ -405,7 +452,7 @@ function fitUnits(
     dashes: u.dashes.map((d) => d * s),
     gaps: u.gaps,
   });
-  if (!(best < aloneOff)) {
+  if (!(best < aloneOff) && !(least > 1 && best < Infinity)) {
     // A gap inside it is kept only while the dashes round it are still dashes.
     return aloneStretch >= 0.5 ? [scaled(alone, aloneStretch)] : solid;
   }
@@ -440,6 +487,7 @@ export function runPath(track: Track, [from, to]: [number, number]): PathPoint[]
  *
  * @param spread - The length of a group of symbols standing together; the
  * places are the groups' middles, and `spacing` and `end` are counted from their edges.
+ * @param roundUp - How much of a spacing must be left over for one more symbol.
  * @param always - Put one symbol in the middle of a part too short for the pattern.
  */
 export function laySymbols(
@@ -450,6 +498,7 @@ export function laySymbols(
   always: boolean,
   from = 0,
   to = track.length,
+  roundUp = 0.5,
 ): number[] {
   const out: number[] = [];
   const stops = [
@@ -468,7 +517,7 @@ export function laySymbols(
         out.push(start + length / 2);
       continue;
     }
-    let n = Math.round(free / (spacing + spread));
+    let n = Math.floor(free / (spacing + spread) + 1 - roundUp);
     if (end <= 0) n = Math.max(1, n);
     n = Math.min(n, MAX_UNITS);
     const scale = (length - (n + 1) * spread) / (n * spacing + 2 * end);
