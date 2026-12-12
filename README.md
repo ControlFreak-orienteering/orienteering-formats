@@ -512,13 +512,14 @@ try {
 - **The SVG's units are the map file's own**, x to the right and y downwards: the same
   coordinates as the controls in the exchange section below. A course drawn in the same
   `viewBox` lands on the map without conversion.
-- **Legible rather than complete.** Point, line, area (with holes, hatching and
-  patterns) and text symbols are drawn. In OCAD files, so are the symbols a line draws
-  along itself: a cliff's tags, a fence's ticks, a dotted boundary, pylons and slope
-  lines at corner points. Their lines have the ends and corners the symbol says, round,
-  bevelled or sharp (since v0.36.0; before, all were round, which nearly closed the gaps of
-  wide dashed lines). Pointed ends are drawn flat. Not yet drawn: a line's secondary symbols, and the symbols
-  along lines in `.omap` files.
+- **What is drawn.** Point, line, area (with holes, hatching and patterns) and text
+  symbols. Lines have the ends and corners the symbol says (OCAD since v0.36.0). Since
+  v0.37.0, in OCAD and `.omap` files alike: dashes are laid one by one, so that a line
+  ends with a dash and the dashes fit the corner and dash points the mapper set; the
+  symbols along a line (a cliff's tags, a fence's ticks, dotted boundaries, pylons);
+  pointed ends; and dashed side lines. Dashes are pieces of the path, not a
+  `stroke-dasharray`. Not drawn: OCAD's tapering lines, its hidden side lines on part of
+  a double line, and text along a line.
 - **`.omap` files need a `DOMParser`.** Browsers have one; elsewhere pass `parseXml`
   (e.g. from `@xmldom/xmldom`).
 - The entry point also exports the lower-level readers ControlFreak uses: the parsed

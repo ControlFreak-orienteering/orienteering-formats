@@ -2,11 +2,9 @@
  * Renderer for OpenOrienteering Mapper files (.omap / .xmap).
  *
  * The format is XML: a color table, a symbol set, and the objects that
- * reference them. Like the OCAD reader next door this favours a legible,
- * correctly-colored base map over full cartographic fidelity: symbols
- * spaced along a line (fence tags, cliff ticks, the arrows on a "mid
- * symbol") are not drawn. Point, line, area (incl. holes, hatch and
- * point-pattern fills) and text symbols render at full fidelity.
+ * reference them. Point, line (incl. borders, dashes fitted to the dash
+ * points and the symbols along the line, such as a cliff's tags), area
+ * (incl. holes, hatch and point-pattern fills) and text symbols are drawn.
  *
  * Every measure in the file — coordinates, line widths, font sizes — is
  * in 1/1000 mm on the printed map, and those units are also the SVG's
@@ -28,6 +26,8 @@ export type Pt = {
     closePoint: boolean;
     /** This vertex ends its sub-path; the next one starts a new one (an area's hole). */
     holePoint: boolean;
+    /** A dash is centred on this vertex, and the line's dash symbol stands here. Absent = no. */
+    dashPoint?: boolean;
 };
 /** A colour of the map's colour table, as the renderer uses it. */
 export type OmapColor = {

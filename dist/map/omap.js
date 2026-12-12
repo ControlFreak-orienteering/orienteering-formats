@@ -2,11 +2,9 @@
  * Renderer for OpenOrienteering Mapper files (.omap / .xmap).
  *
  * The format is XML: a color table, a symbol set, and the objects that
- * reference them. Like the OCAD reader next door this favours a legible,
- * correctly-colored base map over full cartographic fidelity: symbols
- * spaced along a line (fence tags, cliff ticks, the arrows on a "mid
- * symbol") are not drawn. Point, line, area (incl. holes, hatch and
- * point-pattern fills) and text symbols render at full fidelity.
+ * reference them. Point, line (incl. borders, dashes fitted to the dash
+ * points and the symbols along the line, such as a cliff's tags), area
+ * (incl. holes, hatch and point-pattern fills) and text symbols are drawn.
  *
  * Every measure in the file — coordinates, line widths, font sizes — is
  * in 1/1000 mm on the printed map, and those units are also the SVG's
@@ -15,6 +13,7 @@
 import { cmykToRgb } from "./ocad/colors.js";
 import { escapeXml } from "./ocad/render-svg.js";
 import { projectionForEpsg, projectionFromProj4, utmProjection, } from "./georeference.js";
+import { grouped, layDashes, laySymbols, measure, placeAt, pointedEnd, runPath, shiftPath, slice, svgPath, } from "./line-layout.js";
 const NO_COLOR = -1;
 /* -------------------------------------------------------------------- */
 /* Reading                                                               */
@@ -134,11 +133,16 @@ export function parseCoords(el) {
             curveStart: (flags & 1) !== 0,
             closePoint: (flags & 2) !== 0,
             holePoint: (flags & 16) !== 0,
+            ...(flags & DASH_POINT ? { dashPoint: true } : {}),
         });
     }
     return pts;
 }
 function parseLine(el) {
+    // Until file format 7 the pointed ends' length had an attribute of its own.
+    const oldCap = num(el, "cap_style") === POINTED_CAP ? num(el, "pointed_cap_length") : 0;
+    const newOffsets = el.getAttribute("start_offset") !== null ||
+        el.getAttribute("end_offset") !== null;
     return {
         color: num(el, "color", NO_COLOR),
         width: num(el, "line_width"),
@@ -149,17 +153,33 @@ function parseLine(el) {
         inGroupBreakLength: num(el, "in_group_break_length"),
         capStyle: num(el, "cap_style"),
         joinStyle: num(el, "join_style"),
+        halfOuterDashes: el.getAttribute("half_outer_dashes") === "true",
+        startOffset: Math.max(0, newOffsets ? num(el, "start_offset") : oldCap),
+        endOffset: Math.max(0, newOffsets ? num(el, "end_offset") : oldCap),
+        midSymbolsPerSpot: num(el, "mid_symbols_per_spot", 1),
+        midSymbolDistance: num(el, "mid_symbol_distance"),
+        midSymbolPlacement: num(el, "mid_symbol_placement"),
+        segmentLength: num(el, "segment_length"),
+        endLength: num(el, "end_length"),
+        showAtLeastOneSymbol: el.getAttribute("show_at_least_one_symbol") === "true",
+        suppressDashSymbolAtEnds: el.getAttribute("suppress_dash_symbol_at_ends") === "true",
+        scaleDashSymbol: el.getAttribute("scale_dash_symbol") !== "false",
         borders: childrenByTag(el, "borders").flatMap((bs) => childrenByTag(bs, "border").map((b) => ({
             color: num(b, "color", NO_COLOR),
             width: num(b, "width"),
             shift: num(b, "shift"),
+            dashed: b.getAttribute("dashed") === "true",
+            dashLength: num(b, "dash_length"),
+            breakLength: num(b, "break_length"),
         }))),
-        ...endSymbol(el, "start_symbol", "startSymbol"),
-        ...endSymbol(el, "end_symbol", "endSymbol"),
+        ...lineSymbol(el, "start_symbol", "startSymbol"),
+        ...lineSymbol(el, "mid_symbol", "midSymbol"),
+        ...lineSymbol(el, "end_symbol", "endSymbol"),
+        ...lineSymbol(el, "dash_symbol", "dashSymbol"),
     };
 }
-/** A line's start or end symbol (`<start_symbol>`, `<end_symbol>`), when it has one. */
-function endSymbol(el, tag, key) {
+/** One of the point symbols a line draws along itself (`<mid_symbol>` etc.), when it has it. */
+function lineSymbol(el, tag, key) {
     const wrapper = childByTag(el, tag);
     const point = wrapper &&
         childByTag(childByTag(wrapper, "symbol") ?? wrapper, "point_symbol");
@@ -181,6 +201,7 @@ function parsePoint(el) {
         ];
     });
     return {
+        rotatable: el.getAttribute("rotatable") === "true",
         innerRadius: num(el, "inner_radius"),
         innerColor: num(el, "inner_color", NO_COLOR),
         outerWidth: num(el, "outer_width"),
@@ -308,15 +329,13 @@ class Renderer {
         const opacity = this.opacity(colorNumber);
         return opacity < 1 ? ` ${kind}-opacity="${opacity}"` : "";
     }
-    strokePath(d, line, colorNumber, width) {
+    strokePath(d, colorNumber, width, capStyle, joinStyle) {
         if (!d || width <= 0 || colorNumber === NO_COLOR)
             return;
-        const cap = ["butt", "round", "square", "butt"][line.capStyle] ?? "round";
-        const join = ["bevel", "miter", "round"][line.joinStyle] ?? "round";
-        const dash = dashArray(line);
+        const cap = ["butt", "round", "square", "butt"][capStyle] ?? "round";
+        const join = ["bevel", "miter", "round"][joinStyle] ?? "round";
         this.push(colorNumber, `<path d="${d}" fill="none" stroke="${this.color(colorNumber)}" stroke-width="${width}"` +
-            ` stroke-linecap="${cap}" stroke-linejoin="${join}"` +
-            `${dash ? ` stroke-dasharray="${dash}"` : ""}${this.paint(colorNumber, "stroke")} />`);
+            ` stroke-linecap="${cap}" stroke-linejoin="${join}"${this.paint(colorNumber, "stroke")} />`);
     }
     fillPath(d, colorNumber) {
         if (!d || colorNumber === NO_COLOR)
@@ -350,26 +369,79 @@ class Renderer {
         }
     }
     drawLine(line, points) {
-        const d = pathData(points, false);
-        if (!d)
+        if (points.length < 2)
             return;
+        const tracks = lineTracks(points);
+        const pattern = dashPattern(line);
+        const layouts = new Map();
+        const pointed = line.capStyle === POINTED_CAP;
+        const pieces = [];
+        for (const track of tracks) {
+            let from = 0;
+            let to = track.length;
+            if (!track.closed && line.startOffset + line.endOffset > 0) {
+                const { startOffset, endOffset } = line;
+                const scale = Math.min(1, track.length / (startOffset + endOffset));
+                from = startOffset * scale;
+                to = track.length - endOffset * scale;
+                if (pointed) {
+                    const ends = [
+                        pointedEnd(track, 0, from, line.width, "from"),
+                        pointedEnd(track, to, track.length, line.width, "to"),
+                    ];
+                    this.fillPath(ends
+                        .map((end) => svgPath(end, 1, true))
+                        .filter(Boolean)
+                        .join(" "), line.color);
+                }
+            }
+            if (pattern) {
+                const layout = layDashes(track, pattern, from, to);
+                layouts.set(track, layout);
+                for (const run of layout.runs)
+                    pieces.push({ points: runPath(track, run), closed: false });
+            }
+            else if (to - from > 1e-6) {
+                pieces.push({
+                    points: slice(track, from, to),
+                    closed: track.closed,
+                });
+            }
+        }
         // Border lines run alongside the main line, one on each side. A
         // single `<border>` describes both sides; two describe them
         // separately (left first). As in Mapper, a border's shift is counted
         // from the main line's edge, half its width out from the middle.
         const sides = line.borders.length === 1
             ? [
-                { border: line.borders[0], sign: 1 },
                 { border: line.borders[0], sign: -1 },
+                { border: line.borders[0], sign: 1 },
             ]
-            : line.borders.map((border, i) => ({ border, sign: i === 0 ? 1 : -1 }));
+            : line.borders.map((border, i) => ({ border, sign: i === 0 ? -1 : 1 }));
         for (const { border, sign } of sides) {
             if (border.width <= 0)
                 continue;
-            const shifted = pathData(offsetPoints(points, sign * (line.width / 2 + border.shift)), false);
-            this.strokePath(shifted, line, border.color, border.width);
+            // A border can have dashes of its own; otherwise it follows the line's.
+            const dashes = border.dashed && border.dashLength > 0 && border.breakLength > 0
+                ? {
+                    unit: { dashes: [border.dashLength], gaps: [] },
+                    gap: border.breakLength,
+                    centreClosure: true,
+                }
+                : null;
+            const own = dashes
+                ? tracks.flatMap((track) => layDashes(track, dashes).runs.map((run) => ({
+                    points: runPath(track, run),
+                    closed: false,
+                })))
+                : pieces;
+            const shift = sign * (line.width / 2 + border.shift);
+            this.strokePath(own
+                .map((p) => svgPath(shiftPath(p.points, shift, p.closed), 1, p.closed))
+                .join(" "), border.color, border.width, FLAT_CAP, line.joinStyle === ROUND_JOIN ? ROUND_JOIN : MITER_JOIN);
         }
-        this.strokePath(d, line, line.color, line.width);
+        this.strokePath(pieces.map((p) => svgPath(p.points, 1, p.closed)).join(" "), line.color, line.width, line.capStyle, pointed ? ROUND_JOIN : line.joinStyle);
+        this.drawSymbolsAlong(line, tracks, layouts);
         // The start and end symbols (a tunnel's splayed ends, a bridge's ticks),
         // turned like Mapper turns them: their X axis along the line, pointing
         // the way it runs. `drawPoint` takes the turn anticlockwise on screen.
@@ -380,10 +452,110 @@ class Renderer {
             .reverse()
             .find((p) => last && (p.x !== last.x || p.y !== last.y));
         if (line.startSymbol && first && next) {
-            this.drawPoint(line.startSymbol, first, -Math.atan2(next.y - first.y, next.x - first.x));
+            this.drawPoint(line.startSymbol, first, line.startSymbol.rotatable
+                ? -Math.atan2(next.y - first.y, next.x - first.x)
+                : 0);
         }
         if (line.endSymbol && last && before) {
-            this.drawPoint(line.endSymbol, last, -Math.atan2(last.y - before.y, last.x - before.x));
+            this.drawPoint(line.endSymbol, last, line.endSymbol.rotatable
+                ? -Math.atan2(last.y - before.y, last.x - before.x)
+                : 0);
+        }
+    }
+    /** The point symbols along a line: its mid symbols and the ones at its dash points. */
+    drawSymbolsAlong(line, tracks, layouts) {
+        const mid = line.midSymbol;
+        if (mid && line.midSymbolsPerSpot > 0) {
+            const places = [];
+            const distance = line.midSymbolDistance;
+            const spread = (line.midSymbolsPerSpot - 1) * distance;
+            for (const track of tracks) {
+                const layout = layouts.get(track);
+                let centres;
+                if (layout) {
+                    centres =
+                        [layout.dashCentres, layout.unitCentres, layout.gapCentres][line.midSymbolPlacement] ?? [];
+                    if (!centres.length && line.showAtLeastOneSymbol)
+                        centres = [track.length / 2];
+                }
+                else if (line.segmentLength > 0) {
+                    const ends = track.closed ? 0 : 1;
+                    centres = laySymbols(track, line.segmentLength, line.endLength, spread, line.showAtLeastOneSymbol, ends * line.startOffset, track.length - ends * line.endOffset);
+                }
+                else
+                    continue;
+                const at = grouped(centres, line.midSymbolsPerSpot, distance, track.length);
+                for (const s of at)
+                    places.push({ ...placeAt(track, s), scale: 1 });
+            }
+            this.drawPoints(mid, places);
+        }
+        const dash = line.dashSymbol;
+        if (dash) {
+            const places = [];
+            for (const track of tracks) {
+                for (const { at } of track.marks)
+                    places.push(bisector(track, at, at, line.scaleDashSymbol));
+                if (track.closed) {
+                    if (track.startMark || track.endMark)
+                        places.push(bisector(track, track.length, 0, line.scaleDashSymbol));
+                }
+                else if (!line.suppressDashSymbolAtEnds) {
+                    if (track.startMark)
+                        places.push({ ...placeAt(track, 0), scale: 1 });
+                    if (track.endMark)
+                        places.push({ ...placeAt(track, track.length), scale: 1 });
+                }
+            }
+            this.drawPoints(dash, places);
+        }
+    }
+    /**
+     * The same point symbol at many places. A long cliff has hundreds of tags,
+     * so simple graphics are gathered into one path per stroke or colour
+     * instead of an SVG element each.
+     */
+    drawPoints(point, places) {
+        if (!places.length)
+            return;
+        const simple = point.elements.every(({ symbol }) => (symbol.kind === "line" && isPlainLine(symbol.line)) ||
+            (symbol.kind === "area" && symbol.patterns.length === 0));
+        const turn = (p) => (point.rotatable ? p.angle : 0);
+        if (!simple) {
+            for (const p of places)
+                this.drawPoint(point, p, -turn(p), p.scale);
+            return;
+        }
+        const strokes = (pts, color, width, cap, join) => {
+            // The scale changes the stroke's width too, so each scale is its own path.
+            const byScale = new Map();
+            for (const p of places) {
+                const list = byScale.get(p.scale) ?? [];
+                list.push(pathData(placed(pts, p, turn(p)), false));
+                byScale.set(p.scale, list);
+            }
+            for (const [scale, d] of byScale)
+                this.strokePath(d.join(" "), color, width * scale, cap, join);
+        };
+        const { innerRadius, innerColor, outerWidth, outerColor } = point;
+        if (innerRadius > 0 && innerColor !== NO_COLOR) {
+            const d = places
+                .map((p) => pathData(placed(circlePoints(innerRadius), p, 0), true))
+                .join(" ");
+            this.push(innerColor, `<path d="${d}" fill="${this.color(innerColor)}"${this.paint(innerColor, "fill")} />`);
+        }
+        if (outerWidth > 0)
+            strokes(circlePoints(innerRadius + outerWidth / 2), outerColor, outerWidth, FLAT_CAP, ROUND_JOIN);
+        for (const { symbol, points } of point.elements) {
+            if (symbol.kind === "line") {
+                const { color, width, capStyle, joinStyle } = symbol.line;
+                strokes(points, color, width, capStyle, joinStyle);
+            }
+            else if (symbol.kind === "area") {
+                this.fillPath(places
+                    .map((p) => pathData(placed(points, p, turn(p)), true))
+                    .join(" "), symbol.innerColor);
+            }
         }
     }
     drawArea(symbol, points) {
@@ -449,16 +621,16 @@ class Renderer {
      * `rotation` is in radians and turns counter-clockwise on screen, so it
      * is negated for SVG's `rotate()`, which turns the other way.
      */
-    drawPoint(point, at, rotation) {
+    drawPoint(point, at, rotation, scale = 1) {
         if (!at)
             return;
         const { x, y } = at;
         if (point.innerColor !== NO_COLOR && point.innerRadius > 0) {
-            this.push(point.innerColor, `<circle cx="${x}" cy="${y}" r="${point.innerRadius}" fill="${this.color(point.innerColor)}"${this.paint(point.innerColor, "fill")} />`);
+            this.push(point.innerColor, `<circle cx="${x}" cy="${y}" r="${point.innerRadius * scale}" fill="${this.color(point.innerColor)}"${this.paint(point.innerColor, "fill")} />`);
         }
         if (point.outerColor !== NO_COLOR && point.outerWidth > 0) {
-            const r = point.innerRadius + point.outerWidth / 2;
-            this.push(point.outerColor, `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${this.color(point.outerColor)}" stroke-width="${point.outerWidth}"${this.paint(point.outerColor, "stroke")} />`);
+            const r = (point.innerRadius + point.outerWidth / 2) * scale;
+            this.push(point.outerColor, `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${this.color(point.outerColor)}" stroke-width="${point.outerWidth * scale}"${this.paint(point.outerColor, "stroke")} />`);
         }
         if (point.elements.length === 0)
             return;
@@ -466,7 +638,7 @@ class Renderer {
         // as a group. Each element keeps its own color's paint order — a
         // two-tone symbol must not sort as a single unit under whichever
         // color its first element happened to use.
-        const transform = ` transform="translate(${x}, ${y})${rotation ? ` rotate(${-degrees(rotation)})` : ""}"`;
+        const transform = ` transform="translate(${x}, ${y})${rotation ? ` rotate(${-degrees(rotation)})` : ""}${scale === 1 ? "" : ` scale(${Math.round(scale * 1e4) / 1e4})`}"`;
         for (const element of point.elements) {
             for (const op of this.elementOps(element)) {
                 this.ops.push({
@@ -550,72 +722,113 @@ const PLACEHOLDER_OBJECT = {
 /** Angles are stored in radians; SVG wants degrees, and four decimals of
  * a degree is a tenth of a millimetre a hundred metres away. */
 const degrees = (radians) => Math.round(((radians * 180) / Math.PI) * 1e4) / 1e4;
+const POINTED_CAP = 3;
+const FLAT_CAP = 0;
+const MITER_JOIN = 1;
+const ROUND_JOIN = 2;
+/** A dash point: a dash is centred on it, and the line's dash symbol stands there. */
+const DASH_POINT = 32;
 /**
- * The dash pattern as a `stroke-dasharray`.
+ * The dash pattern of a line, or null when it is not dashed.
  *
  * A dashed line repeats groups of `dashesInGroup` dashes: dashes within a
  * group are separated by the short in-group break, groups by the longer
- * break. SVG repeats the whole list, which gives exactly that rhythm.
+ * break.
  */
-function dashArray(line) {
-    if (!line.dashed || line.dashLength <= 0)
+function dashPattern(line) {
+    const { dashLength, breakLength: gap, inGroupBreakLength: inner } = line;
+    if (!line.dashed || dashLength <= 0 || gap <= 0)
         return null;
-    const gap = line.breakLength;
-    if (gap <= 0)
-        return null;
-    const inGroup = line.inGroupBreakLength;
-    if (line.dashesInGroup > 1 && inGroup > 0) {
-        const parts = [];
-        for (let i = 1; i < line.dashesInGroup; i++)
-            parts.push(line.dashLength, inGroup);
-        parts.push(line.dashLength, gap);
-        return parts.join(" ");
-    }
-    return `${line.dashLength} ${gap}`;
+    const n = inner > 0 ? Math.max(1, Math.floor(line.dashesInGroup)) : 1;
+    const unit = (first, last) => {
+        const dashes = new Array(n).fill(dashLength);
+        dashes[0] *= first;
+        if (n > 1)
+            dashes[n - 1] *= last;
+        return { dashes, gaps: new Array(n - 1).fill(inner) };
+    };
+    return {
+        unit: unit(1, 1),
+        gap,
+        ...(line.halfOuterDashes
+            ? { lineStart: unit(0.5, 1), lineEnd: unit(1, 0.5) }
+            : {}),
+        centreClosure: true,
+    };
 }
-/**
- * The same line, moved `distance` units to one side, for a double line's
- * border lines. A true parallel curve to a Bezier is not itself a Bezier,
- * but these offsets are fractions of a millimetre against curve radii of
- * tens of metres: moving every point (control points included) along the
- * local normal is indistinguishable from the real thing at that size.
- *
- * The normal comes from the direction between a point's neighbours, so a
- * point at a corner ends up along the bisector. Sub-paths are handled
- * separately — a point never borrows a direction from a stretch it is
- * not part of.
- */
-function offsetPoints(points, distance) {
-    if (points.length < 2 || distance === 0)
-        return points;
-    const bounds = [];
+/** An object's points as measured lines, one per part (`holePoint` ends a part). */
+function lineTracks(points) {
+    const tracks = [];
     let from = 0;
     for (let i = 0; i < points.length; i++) {
-        if (points[i].holePoint) {
-            bounds.push([from, i]);
-            from = i + 1;
-        }
+        const p = points[i];
+        if (!p.holePoint && i < points.length - 1)
+            continue;
+        const part = points.slice(from, i + 1);
+        from = i + 1;
+        if (part.length < 2)
+            continue;
+        const track = measure(part.map((q) => ({ x: q.x, y: q.y, ...(q.curveStart ? { curve: true } : {}) })), part.map((q) => (q.dashPoint ? "dash" : undefined)), p.closePoint);
+        if (track.length > 0)
+            tracks.push(track);
     }
-    if (from < points.length)
-        bounds.push([from, points.length - 1]);
-    const out = points.slice();
-    for (const [first, last] of bounds) {
-        for (let i = first; i <= last; i++) {
-            const before = points[Math.max(first, i - 1)];
-            const after = points[Math.min(last, i + 1)];
-            const dx = after.x - before.x;
-            const dy = after.y - before.y;
-            const len = Math.hypot(dx, dy);
-            if (len === 0)
-                continue;
-            out[i] = {
-                ...points[i],
-                x: points[i].x + (dy / len) * distance,
-                y: points[i].y - (dx / len) * distance,
-            };
-        }
-    }
-    return out;
+    return tracks;
+}
+/** A symbol at a bend: turned halfway between the directions in and out, and wider the sharper it is. */
+function bisector(track, into, out, scaled) {
+    // Just short of the point and just past it.
+    const step = Math.min(1, track.length / 1000);
+    const at = placeAt(track, into);
+    const a = placeAt(track, into - step).angle;
+    const b = placeAt(track, out + step).angle;
+    const x = Math.cos(a) + Math.cos(b);
+    const y = Math.sin(a) + Math.sin(b);
+    const size = Math.hypot(x, y);
+    return {
+        x: at.x,
+        y: at.y,
+        angle: size > 1e-6 ? Math.atan2(y, x) : a,
+        scale: scaled ? Math.min(2, 2 / Math.max(size, 1e-6)) : 1,
+    };
+}
+/** Whether a line is just a stroke, with nothing laid out along it. */
+function isPlainLine(line) {
+    return (!line.dashed &&
+        !line.borders.length &&
+        !line.midSymbol &&
+        !line.dashSymbol &&
+        !line.startSymbol &&
+        !line.endSymbol &&
+        line.startOffset + line.endOffset === 0);
+}
+/** A symbol's own points moved to their place on the map. */
+function placed(points, to, angle) {
+    const cos = Math.cos(angle) * to.scale;
+    const sin = Math.sin(angle) * to.scale;
+    const short = (n) => Math.round(n * 100) / 100 + 0;
+    return points.map((p) => ({
+        ...p,
+        x: short(to.x + p.x * cos - p.y * sin),
+        y: short(to.y + p.x * sin + p.y * cos),
+    }));
+}
+/** A circle about the origin as four curves. */
+function circlePoints(r) {
+    const k = r * 0.5523;
+    const corners = [
+        [r, 0, true], [r, k], [k, r],
+        [0, r, true], [-k, r], [-r, k],
+        [-r, 0, true], [-r, -k], [-k, -r],
+        [0, -r, true], [k, -r], [r, -k],
+        [r, 0],
+    ]; // prettier-ignore
+    return corners.map(([x, y, curveStart], i) => ({
+        x,
+        y,
+        curveStart: curveStart === true,
+        closePoint: i === corners.length - 1,
+        holePoint: false,
+    }));
 }
 /**
  * Turns a flagged vertex list into an SVG path, following the curve and

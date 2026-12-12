@@ -15,8 +15,7 @@ export interface RenderedMap {
  * Renders a parsed OCAD map to an SVG fragment. Point symbols, line symbols
  * (incl. double lines, framing and the symbols drawn along them, such as a
  * cliff's tags or a contour's slope lines), area symbols (incl. holes, bezier
- * curves, hatch lines and repeating-icon "structure" fills) are drawn. Not
- * drawn: a line's secondary symbols, and the different first and last dash.
+ * curves, hatch lines and repeating-icon "structure" fills) are drawn.
  *
  * @param map - The map from `parseOcadFile`.
  * @param options - See `RenderOptions`.

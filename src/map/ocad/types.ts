@@ -13,6 +13,8 @@ export interface OcadPoint {
   bezierFirst: boolean;
   /** True if this vertex is the second control point of a Bezier curve segment. */
   bezierSecond: boolean;
+  /** True if a dash must be centred on this vertex (lines). Absent = false. */
+  dash?: boolean;
   /** True if this vertex starts a new hole/sub-path (area objects) or is a corner (lines). */
   corner: boolean;
   /** True if this vertex is the first point of a hole in an area object. */
@@ -84,6 +86,8 @@ export interface LineSymbol extends SymbolBase {
     endLength: number;
     endGap: number;
   };
+  /** How far from its first and last point the line starts and stops; the length of pointed ends. */
+  offsets?: { start: number; end: number };
   doubleLine?: {
     mode: number;
     fillColor: number;
@@ -93,6 +97,9 @@ export interface LineSymbol extends SymbolBase {
     width: number;
     leftWidth: number;
     rightWidth: number;
+    /** Used when `mode` is 2 (left side line dashed), 3 (both) or 4 (both and the fill). */
+    dashLength?: number;
+    dashGap?: number;
   };
   /** A wider line under the main one. `style` is its ends and corners; absent = round. */
   framing?: { color: number; width: number; style?: OcadLineStyle };
@@ -107,11 +114,16 @@ export interface LineSymbol extends SymbolBase {
  * its y axis to the left of it, so negative y lies to the right.
  */
 export interface LineDecorations {
-  /** Repeated along the line, `mainLength` apart and `endLength` from its ends (see `LineSymbol.dashed`). */
+  /**
+   * Repeated along the line, `mainLength` apart and `endLength` from its ends (see
+   * `LineSymbol.dashed`). On a dashed line they stand in the main gaps.
+   */
   primary: PointSymbolElement[];
   /** How many primary symbols stand together at each place, and how far apart. */
   primaryCount: number;
   primaryDistance: number;
+  /** In the middle of each main length, so between the primary ones. */
+  secondary?: PointSymbolElement[];
   /** At each corner point (`OcadPoint.corner`), e.g. pylons or slope lines. */
   corner: PointSymbolElement[];
   /** At the line's first point. */
