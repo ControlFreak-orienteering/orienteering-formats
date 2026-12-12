@@ -45,7 +45,7 @@ export function readSymbolElements(
   while (reader.offset - startOffset < budgetBytes) {
     try {
       const type = reader.smallInt();
-      reader.word(); // flags (rotation/fill hints not needed for now)
+      const flags = reader.word(); // a line's ends and corners, as in `OcadLineStyle`
       const color = reader.smallInt();
       const lineWidth = reader.smallInt();
       const diameter = reader.smallInt();
@@ -68,7 +68,14 @@ export function readSymbolElements(
         continue;
       }
 
-      elements.push({ type: kind, color, lineWidth, diameter, points });
+      elements.push({
+        type: kind,
+        color,
+        lineWidth,
+        diameter,
+        ...(kind === "line" ? { lineStyle: flags } : {}),
+        points,
+      });
     } catch {
       break;
     }

@@ -63,6 +63,7 @@ export type {
   MapObject,
   ObjectKind,
   OcadColor,
+  OcadLineStyle,
   OcadPoint,
   OcadSymbol,
   ParsedOcadMap,

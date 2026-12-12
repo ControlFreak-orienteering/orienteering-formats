@@ -154,7 +154,7 @@ function readLineSymbol(
 ): LineSymbol {
   const lineColor = reader.smallInt();
   const lineWidth = reader.smallInt();
-  reader.smallInt(); // line join/cap style
+  const lineStyle = reader.smallInt();
   reader.smallInt(); // distance from start
   reader.smallInt(); // distance to end
   const mainLength = reader.smallInt();
@@ -183,7 +183,7 @@ function readLineSymbol(
 
   const frColor = reader.smallInt();
   const frWidth = reader.smallInt();
-  reader.smallInt(); // framing style
+  const frStyle = reader.smallInt();
   const primDataSize = reader.word();
   const secDataSize = reader.word();
   const cornerDataSize = reader.word();
@@ -211,6 +211,7 @@ function readLineSymbol(
     ...base,
     lineColor,
     lineWidth,
+    lineStyle,
     dashed: { mainLength, mainGap, secondaryGap, endLength, endGap },
     ...(decorations ? { decorations } : {}),
     ...(dblMode > 0
@@ -227,7 +228,7 @@ function readLineSymbol(
           },
         }
       : {}),
-    ...(frWidth > 0 ? { framing: { color: frColor, width: frWidth } } : {}),
+    ...(frWidth > 0 ? { framing: { color: frColor, width: frWidth, style: frStyle } } : {}),
   };
 }
 

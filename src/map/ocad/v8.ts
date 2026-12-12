@@ -224,7 +224,7 @@ function readPointSymbolV8(
 function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
   const lineColor = reader.word();
   const lineWidth = reader.word();
-  reader.word(); // line style
+  const lineStyle = reader.word();
   reader.smallInt(); // distance from start
   reader.smallInt(); // distance to end
   const mainLength = reader.smallInt();
@@ -251,7 +251,7 @@ function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
   reader.skip(4); // avsmalningens parametrar
   const frColor = reader.word();
   const frWidth = reader.smallInt();
-  reader.word(); // ramstil
+  const frStyle = reader.word();
   const primDataSize = reader.word();
   const secDataSize = reader.word();
   const cornerDataSize = reader.word();
@@ -279,6 +279,7 @@ function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
     ...base,
     lineColor,
     lineWidth,
+    lineStyle,
     dashed: { mainLength, mainGap, secondaryGap, endLength, endGap },
     ...(decorations ? { decorations } : {}),
     ...(dblMode > 0
@@ -295,7 +296,7 @@ function readLineSymbolV8(reader: BinaryReader, base: BaseFields): LineSymbol {
           },
         }
       : {}),
-    ...(frWidth > 0 ? { framing: { color: frColor, width: frWidth } } : {}),
+    ...(frWidth > 0 ? { framing: { color: frColor, width: frWidth, style: frStyle } } : {}),
   };
 }
 

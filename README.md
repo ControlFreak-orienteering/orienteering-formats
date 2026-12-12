@@ -515,7 +515,9 @@ try {
 - **Legible rather than complete.** Point, line, area (with holes, hatching and
   patterns) and text symbols are drawn. In OCAD files, so are the symbols a line draws
   along itself: a cliff's tags, a fence's ticks, a dotted boundary, pylons and slope
-  lines at corner points. Not yet drawn: a line's secondary symbols, and the symbols
+  lines at corner points. Their lines have the ends and corners the symbol says, round,
+  bevelled or sharp (since v0.36.0; before, all were round, which nearly closed the gaps of
+  wide dashed lines). Pointed ends are drawn flat. Not yet drawn: a line's secondary symbols, and the symbols
   along lines in `.omap` files.
 - **`.omap` files need a `DOMParser`.** Browsers have one; elsewhere pass `parseXml`
   (e.g. from `@xmldom/xmldom`).
