@@ -138,10 +138,94 @@ describe("renderOmap", () => {
           100,
           ` dashed="true" dash_length="400" break_length="100"`,
         ),
-        objects: `<object type="1" symbol="0"><coords count="2">0 0;100 0;</coords></object>`,
+        objects: `<object type="1" symbol="0"><coords count="2">0 0;1900 0;</coords></object>`,
       }),
     );
-    expect(innerMarkup).toContain(`stroke-dasharray="400 100"`);
+    expect(innerMarkup).toContain(
+      `d="M 0 0 L 400 0 M 500 0 L 900 0 M 1000 0 L 1400 0 M 1500 0 L 1900 0"`,
+    );
+  });
+
+  it("centres a dash on a dash point", () => {
+    const { innerMarkup } = render(
+      omap({
+        symbols: line(0, 100, ` dashed="true" dash_length="400" break_length="100"`),
+        objects: `<object type="1" symbol="0"><coords count="3">0 0;700 0 32;700 1200;</coords></object>`,
+      }),
+    );
+    // One dash goes round the corner, half of it on each side.
+    expect(innerMarkup).toContain(`M 500 0 L 700 0 L 700 200`);
+  });
+
+  const tag = (rotatable = true) =>
+    `<symbol type="1"><point_symbol${rotatable ? ` rotatable="true"` : ""} inner_radius="0" inner_color="-1" outer_width="0" outer_color="-1" elements="1">` +
+    `<element><symbol type="2"><line_symbol color="0" line_width="50"/></symbol>` +
+    `<object type="1"><coords count="2">0 0;0 100;</coords></object></element></point_symbol></symbol>`;
+  const withSymbol = (attrs: string, inner: string, coords: string) =>
+    render(
+      omap({
+        symbols: `<symbol type="2"><line_symbol color="0" line_width="100" ${attrs}>${inner}</line_symbol></symbol>`,
+        objects: `<object type="1" symbol="0"><coords>${coords}</coords></object>`,
+      }),
+    ).innerMarkup;
+
+  it("repeats the mid symbol along a line, turned with it, as one path", () => {
+    const svg = withSymbol(
+      `segment_length="400" end_length="100" mid_symbols_per_spot="1"`,
+      `<mid_symbol>${tag()}</mid_symbol>`,
+      "0 0;0 1000;",
+    );
+    // The line runs down the page: the tags point to its right, that is, −x.
+    expect(svg).toContain(
+      `d="M 0 100 L -100 100 M 0 500 L -100 500 M 0 900 L -100 900"`,
+    );
+  });
+
+  it("leaves a mid symbol that does not turn upright", () => {
+    const svg = withSymbol(
+      `segment_length="400" end_length="500" mid_symbols_per_spot="1"`,
+      `<mid_symbol>${tag(false)}</mid_symbol>`,
+      "0 0;0 1000;",
+    );
+    expect(svg).toContain(`d="M 0 500 L 0 600"`);
+  });
+
+  it("puts mid symbols in the gaps of a dashed line when told to", () => {
+    const svg = withSymbol(
+      `dashed="true" dash_length="400" break_length="200" mid_symbols_per_spot="1" mid_symbol_placement="2"`,
+      `<mid_symbol>${tag()}</mid_symbol>`,
+      "0 0;1000 0;",
+    );
+    expect(svg).toContain(`d="M 500 0 L 500 100"`);
+  });
+
+  it("draws the dash symbol at dash points, square to the bend", () => {
+    const svg = withSymbol(
+      `scale_dash_symbol="false"`,
+      `<dash_symbol>${tag()}</dash_symbol>`,
+      "0 0;1000 0 32;1000 1000;",
+    );
+    expect(svg).toContain(`d="M 1000 0 L 929.29 70.71"`);
+  });
+
+  it("draws pointed ends as shapes outside the shortened line", () => {
+    const svg = withSymbol(
+      `cap_style="3" start_offset="200" end_offset="300"`,
+      "",
+      "0 0;1000 0;",
+    );
+    expect(svg).toContain(`d="M 200 0 L 700 0"`);
+    expect(svg).toMatch(/d="M 0 0 [^"]*L 200 50 [^"]*Z/);
+  });
+
+  it("keeps a border at its distance round a sharp corner", () => {
+    const svg = withSymbol(
+      `join_style="1"`,
+      `<borders><border color="0" width="20" shift="10"/></borders>`,
+      "0 0;1000 0;1000 100;",
+    );
+    expect(svg).toContain(`d="M 0 60 L 940 60 L 940 100"`);
+    expect(svg).toContain(`d="M 0 -60 L 1060 -60 L 1060 100"`);
   });
 
   it("draws a double line's borders on both sides of it", () => {

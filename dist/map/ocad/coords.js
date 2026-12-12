@@ -18,6 +18,7 @@ export function readOcadPoint(reader) {
         bezierFirst: (xFlags & 0x01) !== 0,
         bezierSecond: (xFlags & 0x02) !== 0,
         corner: (yFlags & 0x01) !== 0,
+        ...(yFlags & 0x08 ? { dash: true } : {}),
         holeStart: (yFlags & 0x02) !== 0,
     };
 }

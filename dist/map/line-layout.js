@@ -1,0 +1,481 @@
+/**
+ * Where the dashes and symbols of a line go.
+ *
+ * SVG's `stroke-dasharray` starts a pattern at the line's first point and
+ * lets it run: it cannot put a dash round a corner, end a line with a whole
+ * dash or centre a dash on a point the mapper chose. Map programs do all
+ * three, so here the dashes are worked out one by one, and drawn as pieces of
+ * the line. Shared by the OCAD and the OpenOrienteering Mapper renderer; all
+ * lengths are in the map's own units, and nothing depends on which way y runs.
+ */
+const CURVE_STEPS = 16;
+const mix = (a, b, t) => ({
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+});
+const apart = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+/** A cubic Bezier cut in two at `t`, as its left and right halves' points. */
+function split(p, t) {
+    const [a, b, c, d] = p;
+    const ab = mix(a, b, t);
+    const bc = mix(b, c, t);
+    const cd = mix(c, d, t);
+    const abc = mix(ab, bc, t);
+    const bcd = mix(bc, cd, t);
+    const mid = mix(abc, bcd, t);
+    return [
+        [a, ab, abc, mid],
+        [mid, bcd, cd, d],
+    ];
+}
+/**
+ * Measures one sub-path.
+ *
+ * @param points - The path's points, see `PathPoint`.
+ * @param marks - The mark of each point, by index, where it has one.
+ * @param closed - Whether the line ends where it starts.
+ */
+export function measure(points, marks, closed) {
+    const track = {
+        segments: [],
+        length: 0,
+        closed,
+        marks: [],
+        startMark: marks[0],
+        endMark: marks[points.length - 1],
+    };
+    let i = 0;
+    while (i < points.length - 1) {
+        const curve = points[i].curve === true && i + 3 < points.length;
+        const step = curve ? 3 : 1;
+        const pts = points.slice(i, i + step + 1);
+        let length = 0;
+        let table;
+        if (curve) {
+            table = [0];
+            let before = pts[0];
+            for (let k = 1; k <= CURVE_STEPS; k++) {
+                const at = split(pts, k / CURVE_STEPS)[0][3];
+                length += apart(before, at);
+                table.push(length);
+                before = at;
+            }
+        }
+        else
+            length = apart(pts[0], pts[1]);
+        if (length > 0) {
+            track.segments.push({
+                pts,
+                from: track.length,
+                length,
+                ...(table ? { table } : {}),
+            });
+            track.length += length;
+        }
+        i += step;
+        const mark = marks[i];
+        if (mark && i < points.length - 1 && track.length > 0)
+            track.marks.push({ at: track.length, mark });
+    }
+    return track;
+}
+/** The segment `s` lies on. */
+function segmentAt(track, s) {
+    let low = 0;
+    let high = track.segments.length - 1;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        const seg = track.segments[mid];
+        if (s <= seg.from + seg.length)
+            high = mid;
+        else
+            low = mid + 1;
+    }
+    return track.segments[low];
+}
+/** How far along a segment's own parameter (0–1) the distance `s` from the line's start is. */
+function parameter(seg, s) {
+    const local = Math.min(seg.length, Math.max(0, s - seg.from));
+    if (!seg.table)
+        return local / seg.length;
+    let k = 1;
+    while (k < CURVE_STEPS && seg.table[k] < local)
+        k++;
+    const before = seg.table[k - 1];
+    const step = seg.table[k] - before;
+    return (k - 1 + (step > 0 ? (local - before) / step : 0)) / CURVE_STEPS;
+}
+/** The point at distance `s` from the start, and the line's direction there. */
+export function placeAt(track, s) {
+    const seg = segmentAt(track, s);
+    const t = parameter(seg, s);
+    if (!seg.table) {
+        const [a, b] = seg.pts;
+        return { ...mix(a, b, t), angle: Math.atan2(b.y - a.y, b.x - a.x) };
+    }
+    const [left, right] = split(seg.pts, t);
+    const at = left[3];
+    // The tangent runs between the neighbouring control points; where those
+    // coincide with the point itself, the next one out gives the direction.
+    const back = [left[2], left[1], left[0]].find((p) => apart(p, at) > 1e-6);
+    const ahead = [right[1], right[2], right[3]].find((p) => apart(p, at) > 1e-6);
+    const a = t < 1 && ahead ? at : (back ?? at);
+    const b = t < 1 && ahead ? ahead : at;
+    return { ...at, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+/** The piece of the line between two distances from its start. */
+export function slice(track, from, to) {
+    const out = [];
+    for (const seg of track.segments) {
+        const end = seg.from + seg.length;
+        if (end <= from && seg !== track.segments[track.segments.length - 1])
+            continue;
+        if (seg.from >= to)
+            break;
+        const t0 = parameter(seg, from);
+        const t1 = parameter(seg, to);
+        if (!(t1 > t0))
+            continue;
+        let pts;
+        if (seg.table) {
+            pts = t1 < 1 ? split(seg.pts, t1)[0] : seg.pts;
+            if (t0 > 0)
+                pts = split(pts, t0 / t1)[1];
+        }
+        else {
+            const [a, b] = seg.pts;
+            pts = [mix(a, b, t0), mix(a, b, t1)];
+        }
+        // Each piece starts where the one before ended: that point is already there.
+        out.pop();
+        pts.forEach((p, k) => out.push(seg.table && k === 0
+            ? { x: p.x, y: p.y, curve: true }
+            : { x: p.x, y: p.y }));
+    }
+    return out;
+}
+const sum = (list) => list.reduce((a, b) => a + b, 0);
+/** No line has this many dashes: a pattern that would is nonsense in the file. */
+const MAX_UNITS = 20000;
+/**
+ * Lays a dash pattern along the line from `from` to `to`.
+ *
+ * The line is split at its marks. In each part the number of units is the one
+ * that fits best, and the dashes are then made a little longer or shorter so
+ * that the pattern comes out even; the gaps keep their size. A part too short
+ * for a gap is drawn whole.
+ */
+export function layDashes(track, pattern, from = 0, to = track.length) {
+    const out = {
+        runs: [],
+        dashCentres: [],
+        unitCentres: [],
+        gapCentres: [],
+    };
+    const { unit, gap } = pattern;
+    const end = pattern.end ?? unit;
+    // A unit of several dashes has no dash in its middle to centre on the point,
+    // so there a dash point works as a corner.
+    const canCentre = unit.dashes.length === 1;
+    const half = { dashes: [unit.dashes[0] / 2], gaps: [] };
+    const whole = from <= 0 && to >= track.length;
+    const closure = track.closed && whole
+        ? (track.startMark ??
+            track.endMark ??
+            (pattern.centreClosure ? "dash" : "end"))
+        : "end";
+    const stops = [
+        { at: from, mark: closure },
+        ...track.marks.filter((m) => m.at > from && m.at < to),
+        { at: to, mark: closure },
+    ];
+    const addRun = (a, b) => {
+        const last = out.runs[out.runs.length - 1];
+        if (last && a - last[1] < 1e-6)
+            last[1] = b;
+        else
+            out.runs.push([a, b]);
+    };
+    for (let i = 1; i < stops.length; i++) {
+        const start = stops[i - 1];
+        const stop = stops[i];
+        const length = stop.at - start.at;
+        if (!(length > 0))
+            continue;
+        const startHalf = canCentre && start.mark === "dash";
+        const stopHalf = canCentre && stop.mark === "dash";
+        const units = fitUnits(length, startHalf
+            ? half
+            : start.mark === "end" && i === 1
+                ? (pattern.lineStart ?? end)
+                : end, stopHalf
+            ? half
+            : stop.mark === "end"
+                ? (pattern.lineEnd ?? end)
+                : end, unit, gap);
+        if (startHalf) {
+            // The dash that the part before ended with: counted once, here.
+            out.dashCentres.push(start.at);
+            out.unitCentres.push(start.at);
+        }
+        let at = start.at;
+        units.forEach((u, k) => {
+            if (k > 0) {
+                out.gapCentres.push(at + gap / 2);
+                at += gap;
+            }
+            const isHalf = (k === 0 && startHalf) || (k === units.length - 1 && stopHalf);
+            const unitStart = at;
+            u.dashes.forEach((dash, n) => {
+                if (n > 0)
+                    at += u.gaps[n - 1];
+                if (dash > 0)
+                    addRun(at, at + dash);
+                if (!isHalf)
+                    out.dashCentres.push(at + dash / 2);
+                at += dash;
+            });
+            if (!isHalf)
+                out.unitCentres.push((unitStart + at) / 2);
+        });
+    }
+    // On a closed line the last dash runs on into the first one.
+    const first = out.runs[0];
+    const last = out.runs[out.runs.length - 1];
+    if (track.closed &&
+        whole &&
+        first &&
+        last &&
+        first !== last &&
+        first[0] <= 1e-6 &&
+        last[1] >= track.length - 1e-6) {
+        last[1] = track.length + first[1];
+        out.runs.shift();
+    }
+    return out;
+}
+/** The units that fill `length`, stretched or shrunk to fit; a single solid one if it is too short. */
+function fitUnits(length, first, last, unit, gap) {
+    const solid = [{ dashes: [length], gaps: [] }];
+    const unitDashes = sum(unit.dashes);
+    const unitGaps = sum(unit.gaps);
+    const endDashes = sum(first.dashes) + sum(last.dashes);
+    const endGaps = sum(first.gaps) + sum(last.gaps);
+    const period = unitDashes + unitGaps + gap;
+    if (!(period > 0))
+        return solid;
+    // How much the dashes are stretched with `n` units between the two end ones.
+    const stretch = (n) => (length - endGaps - n * unitGaps - (n + 1) * gap) /
+        (endDashes + n * unitDashes);
+    const exact = (length - endDashes - endGaps - gap) / period;
+    if (exact > MAX_UNITS)
+        return solid;
+    let n = 0;
+    let best = Infinity;
+    for (const candidate of [Math.floor(exact), Math.ceil(exact)]) {
+        if (candidate < 0)
+            continue;
+        const s = stretch(candidate);
+        const off = s > 0 ? Math.abs(Math.log(s)) : Infinity;
+        if (off < best) {
+            best = off;
+            n = candidate;
+        }
+    }
+    // Or just one unit: the longer of the two ends' on its own.
+    const alone = sum(first.dashes) >= sum(last.dashes) ? first : last;
+    const aloneStretch = (length - sum(alone.gaps)) / sum(alone.dashes);
+    const aloneOff = aloneStretch > 0 ? Math.abs(Math.log(aloneStretch)) : Infinity;
+    const scaled = (u, s) => ({
+        dashes: u.dashes.map((d) => d * s),
+        gaps: u.gaps,
+    });
+    if (!(best < aloneOff)) {
+        // A gap inside it is kept only while the dashes round it are still dashes.
+        return aloneStretch >= 0.5 ? [scaled(alone, aloneStretch)] : solid;
+    }
+    const s = stretch(n);
+    return [
+        scaled(first, s),
+        ...Array.from({ length: n }, () => scaled(unit, s)),
+        scaled(last, s),
+    ];
+}
+/** A line's dash as a path: `slice`, also for the dash that passes a closed line's start. */
+export function runPath(track, [from, to]) {
+    // Rounding can put an open line's last dash a hair past its end.
+    if (!track.closed || to <= track.length + 1e-6)
+        return slice(track, from, to);
+    const head = slice(track, from, track.length);
+    head.pop();
+    return [...head, ...slice(track, 0, to - track.length)];
+}
+/* -------------------------------------------------------------------- */
+/* Symbols along a solid line                                            */
+/* -------------------------------------------------------------------- */
+/**
+ * Where symbols repeated along a solid line stand, as distances from its start.
+ *
+ * In each part between two marks: one at `end` from each end and the rest
+ * evenly between, about `spacing` apart. All the lengths are stretched alike to
+ * fit. With `end` 0 they stand on the ends and the marks themselves.
+ *
+ * @param spread - The length of a group of symbols standing together; the
+ * places are the groups' middles, and `spacing` and `end` are counted from their edges.
+ * @param always - Put one symbol in the middle of a part too short for the pattern.
+ */
+export function laySymbols(track, spacing, end, spread, always, from = 0, to = track.length) {
+    const out = [];
+    const stops = [
+        from,
+        ...track.marks.map((m) => m.at).filter((m) => m > from && m < to),
+        to,
+    ];
+    for (let i = 1; i < stops.length; i++) {
+        const start = stops[i - 1];
+        const length = stops[i] - start;
+        if (!(length > 0))
+            continue;
+        const free = length - spread - 2 * end;
+        if (!(spacing > 0) || free < 0) {
+            // Too short for the ends: one symbol, if any.
+            if (always || length > 2 * end - (spacing + spread) / 2)
+                out.push(start + length / 2);
+            continue;
+        }
+        let n = Math.round(free / (spacing + spread));
+        if (end <= 0)
+            n = Math.max(1, n);
+        n = Math.min(n, MAX_UNITS);
+        const scale = (length - (n + 1) * spread) / (n * spacing + 2 * end);
+        if (!(scale > 0)) {
+            if (always)
+                out.push(start + length / 2);
+            continue;
+        }
+        const step = spacing * scale + spread;
+        for (let k = 0; k <= n; k++) {
+            const at = start + end * scale + spread / 2 + k * step;
+            // With no end length, one part's last symbol is the next one's first.
+            const last = out[out.length - 1];
+            if (last !== undefined && at - last < 1e-6)
+                continue;
+            if (track.closed && end <= 0 && spread <= 0 && at >= track.length - 1e-6)
+                continue;
+            out.push(at);
+        }
+    }
+    return out;
+}
+/** The places of `count` symbols standing `distance` apart, centred on each of `centres`. */
+export function grouped(centres, count, distance, length) {
+    const n = Math.max(1, Math.floor(count));
+    if (n === 1)
+        return centres;
+    return centres.flatMap((c) => Array.from({ length: n }, (_, k) => Math.min(length, Math.max(0, c + (k - (n - 1) / 2) * distance))));
+}
+/* -------------------------------------------------------------------- */
+/* Shapes                                                                */
+/* -------------------------------------------------------------------- */
+/** How far out a sharp corner's point may move when a line is shifted, in times the shift. */
+const MAX_CORNER_SHIFT = 2;
+/**
+ * The same path moved `distance` to the side its normal (−dy, dx) points to.
+ *
+ * Each point moves along the corner's bisector, further the sharper the
+ * corner, so that every straight piece keeps its distance. Control points are
+ * moved as corners of the control polygon, which keeps a curve parallel to
+ * within hundredths of the shift at the sizes a map has.
+ */
+export function shiftPath(points, distance, closed) {
+    const last = points.length - 1;
+    if (last < 1 || distance === 0)
+        return points;
+    const direction = (from, step) => {
+        // The next point that is not in the same place, round the ring if closed.
+        for (let k = 1; k <= last; k++) {
+            let j = from + step * k;
+            if (j < 0 || j > last) {
+                if (!closed)
+                    return null;
+                j = (j + last) % last;
+            }
+            const len = apart(points[from], points[j]);
+            if (len > 0) {
+                return {
+                    x: (step * (points[j].x - points[from].x)) / len,
+                    y: (step * (points[j].y - points[from].y)) / len,
+                };
+            }
+        }
+        return null;
+    };
+    return points.map((p, i) => {
+        const before = direction(i, -1);
+        const after = direction(i, 1);
+        const a = before ?? after;
+        const b = after ?? before;
+        if (!a || !b)
+            return p;
+        const sx = a.x + b.x;
+        const sy = a.y + b.y;
+        const len = Math.hypot(sx, sy);
+        // Straight back the way it came: there is no bisector.
+        const ux = len > 1e-6 ? sx / len : a.x;
+        const uy = len > 1e-6 ? sy / len : a.y;
+        // len / 2 is the cosine of half the turn.
+        const out = distance * Math.min(MAX_CORNER_SHIFT, 2 / Math.max(len, 1e-6));
+        return { ...p, x: p.x - uy * out, y: p.y + ux * out };
+    });
+}
+/**
+ * A pointed line end: the outline of the piece from `from` to `to`, as wide as
+ * the line at its inner end and coming to a point at the outer one.
+ *
+ * @param outer - Which end is the point.
+ */
+export function pointedEnd(track, from, to, width, outer) {
+    const length = to - from;
+    if (!(length > 0) || !(width > 0))
+        return [];
+    const steps = 12;
+    const left = [];
+    const right = [];
+    for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const at = placeAt(track, from + length * t);
+        const r = (width / 2) * (outer === "from" ? t : 1 - t);
+        const dx = -Math.sin(at.angle) * r;
+        const dy = Math.cos(at.angle) * r;
+        left.push({ x: at.x + dx, y: at.y + dy });
+        right.unshift({ x: at.x - dx, y: at.y - dy });
+    }
+    return [...left, ...right];
+}
+/** Two decimals: a hundred-thousandth of a millimetre or so, and far shorter files. */
+const short = (n) => Math.round(n * 100) / 100 + 0;
+/**
+ * A path as SVG path data.
+ *
+ * @param ySign - −1 for a map whose y runs upwards, 1 when it already runs down.
+ */
+export function svgPath(points, ySign, closed = false) {
+    if (points.length < 2)
+        return "";
+    const at = (p) => `${short(p.x)} ${short(ySign * p.y)}`;
+    const out = [`M ${at(points[0])}`];
+    let i = 0;
+    while (i < points.length - 1) {
+        if (points[i].curve && i + 3 < points.length) {
+            out.push(`C ${at(points[i + 1])} ${at(points[i + 2])} ${at(points[i + 3])}`);
+            i += 3;
+        }
+        else {
+            i += 1;
+            out.push(`L ${at(points[i])}`);
+        }
+    }
+    if (closed)
+        out.push("Z");
+    return out.join(" ");
+}

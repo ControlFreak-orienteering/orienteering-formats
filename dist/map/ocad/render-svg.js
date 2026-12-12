@@ -1,3 +1,4 @@
+import { grouped, layDashes, laySymbols, measure, placeAt, pointedEnd, runPath, shiftPath, slice, svgPath, } from "../line-layout.js";
 /** OCAD stores font size in tenths of a point; convert to 1/100 mm (the map's own coordinate unit). */
 const POINT_TENTHS_TO_HUNDREDTHS_MM = 3.52778;
 function colorOrder(map, colorNumber) {
@@ -12,8 +13,7 @@ function push(ops, map, colorNumber, markup) {
  * Renders a parsed OCAD map to an SVG fragment. Point symbols, line symbols
  * (incl. double lines, framing and the symbols drawn along them, such as a
  * cliff's tags or a contour's slope lines), area symbols (incl. holes, bezier
- * curves, hatch lines and repeating-icon "structure" fills) are drawn. Not
- * drawn: a line's secondary symbols, and the different first and last dash.
+ * curves, hatch lines and repeating-icon "structure" fills) are drawn.
  *
  * @param map - The map from `parseOcadFile`.
  * @param options - See `RenderOptions`.
@@ -150,40 +150,127 @@ function structurePatternDef(id, symbol, map) {
     return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${height}" patternTransform="rotate(${-s.angleDeg})">${pieces.join("")}</pattern>`;
 }
 function renderLineObject(obj, symbol, map, ops) {
-    const d = pathData(obj.coordinates, false);
-    const dash = dashArray(symbol);
+    const tracks = lineTracks(obj.coordinates);
+    const dashes = dashPattern(symbol);
+    const pieces = tracks.map((track) => linePieces(track, symbol, dashes));
+    const all = pieces.flatMap((p) => p.main);
+    const d = all.map((piece) => svgPath(piece.points, -1, piece.closed)).join(" ");
     if (symbol.framing && symbol.framing.width > 0) {
-        push(ops, map, symbol.framing.color, strokePath(d, colorRgb(map, symbol.framing.color), symbol.framing.width, dash, symbol.framing.style));
+        push(ops, map, symbol.framing.color, strokePath(d, colorRgb(map, symbol.framing.color), symbol.framing.width, symbol.framing.style));
     }
-    if (symbol.doubleLine) {
-        const dbl = symbol.doubleLine;
-        // The middle part: `width` is the distance *between* the side lines, not
-        // the symbol's whole width. Filling the whole width made roads too wide,
-        // and gave them the fill colour all the way out to the edge.
-        if (dbl.fillOn && dbl.width > 0) {
-            push(ops, map, dbl.fillColor, strokePath(d, colorRgb(map, dbl.fillColor), dbl.width, null, DOUBLE_LINE_STYLE));
-        }
-        // The side lines. They lie outside the middle part, one on each side, and
-        // are drawn one by one in their own colour and colour layer: a road
-        // should have black edges around its brown fill, not be one wide brown
-        // band. Without a fill (fillOn off) the side lines are the whole symbol,
-        // and earlier nothing at all was drawn then.
-        for (const side of [
-            { width: dbl.leftWidth, color: dbl.leftColor, sign: 1 },
-            { width: dbl.rightWidth, color: dbl.rightColor, sign: -1 },
-        ]) {
-            if (side.width <= 0)
-                continue;
-            const shift = (side.sign * (dbl.width + side.width)) / 2;
-            const sideD = pathData(offsetPoints(obj.coordinates, shift), false);
-            push(ops, map, side.color, strokePath(sideD, colorRgb(map, side.color), side.width, null, DOUBLE_LINE_STYLE));
-        }
-    }
+    if (symbol.doubleLine)
+        renderDoubleLine(tracks, symbol.doubleLine, map, ops);
     if (symbol.lineWidth > 0) {
-        push(ops, map, symbol.lineColor, strokePath(d, colorRgb(map, symbol.lineColor), symbol.lineWidth, dash, symbol.lineStyle));
+        const color = colorRgb(map, symbol.lineColor);
+        push(ops, map, symbol.lineColor, strokePath(d, color, symbol.lineWidth, symbol.lineStyle));
+        const points = pieces.flatMap((p) => p.points);
+        push(ops, map, symbol.lineColor, fillPath(points.map((p) => svgPath(p, -1, true)).join(" "), color));
     }
     if (symbol.decorations)
-        renderLineDecorations(obj, symbol, symbol.decorations, map, ops);
+        renderLineDecorations(obj, symbol, symbol.decorations, tracks, map, ops);
+}
+/** The whole line as one piece. */
+function wholeLine(track) {
+    return { points: slice(track, 0, track.length), closed: track.closed };
+}
+/** An object's coordinates as measured lines, one per sub-path (`holeStart`). */
+function lineTracks(coordinates) {
+    const tracks = [];
+    let from = 0;
+    for (let i = 1; i <= coordinates.length; i++) {
+        if (i < coordinates.length && !coordinates[i].holeStart)
+            continue;
+        const part = coordinates.slice(from, i);
+        from = i;
+        if (part.length < 2)
+            continue;
+        const first = part[0];
+        const last = part[part.length - 1];
+        // Back where it started, and not just there and back again.
+        const closed = part.length > 3 && first.x === last.x && first.y === last.y;
+        const track = measure(part.map((p, k) => ({
+            x: p.x,
+            y: p.y,
+            // OCAD marks the control points; here the point before them is marked.
+            ...(part[k + 1]?.bezierFirst && part[k + 2]?.bezierSecond
+                ? { curve: true }
+                : {}),
+        })), part.map((p) => (p.corner ? "corner" : p.dash ? "dash" : undefined)), closed);
+        if (track.length > 0)
+            tracks.push(track);
+    }
+    return tracks;
+}
+/** What to draw of a line: its dashes, or all of it, and its pointed ends. */
+function linePieces(track, symbol, dashes) {
+    let from = 0;
+    let to = track.length;
+    const points = [];
+    if (symbol.offsets && !track.closed) {
+        const { start, end } = symbol.offsets;
+        const scale = Math.min(1, track.length / (start + end));
+        from = start * scale;
+        to = track.length - end * scale;
+        if (isPointed(symbol.lineStyle)) {
+            const width = symbol.lineWidth;
+            points.push(pointedEnd(track, 0, from, width, "from"), pointedEnd(track, to, track.length, width, "to"));
+        }
+        if (!(to - from > 1e-6))
+            return { main: [], points };
+    }
+    if (dashes) {
+        return {
+            main: layDashes(track, dashes, from, to).runs.map((run) => ({
+                points: runPath(track, run),
+                closed: false,
+            })),
+            points,
+        };
+    }
+    if (from === 0 && to === track.length)
+        return { main: [wholeLine(track)], points };
+    return { main: [{ points: slice(track, from, to), closed: false }], points };
+}
+/** A double line: the fill between the side lines, and the side lines. */
+function renderDoubleLine(tracks, dbl, map, ops) {
+    const whole = tracks.map(wholeLine);
+    const length = dbl.dashLength ?? 0;
+    const gap = dbl.dashGap ?? 0;
+    const dashed = dbl.mode > 1 && length > 0 && gap > 0
+        ? tracks.flatMap((track) => layDashes(track, {
+            unit: { dashes: [length], gaps: [] },
+            gap,
+            centreClosure: true,
+        }).runs.map((run) => ({ points: runPath(track, run), closed: false })))
+        : whole;
+    const path = (pieces, shift) => pieces
+        .map((p) => svgPath(shiftPath(p.points, shift, p.closed), -1, p.closed))
+        .join(" ");
+    // The middle part: `width` is the distance *between* the side lines, not
+    // the symbol's whole width. Filling the whole width made roads too wide,
+    // and gave them the fill colour all the way out to the edge.
+    if (dbl.fillOn && dbl.width > 0) {
+        push(ops, map, dbl.fillColor, strokePath(path(dbl.mode === 4 ? dashed : whole, 0), colorRgb(map, dbl.fillColor), dbl.width, DOUBLE_LINE_STYLE));
+    }
+    // The side lines. They lie outside the middle part, one on each side, and
+    // are drawn one by one in their own colour and colour layer: a road
+    // should have black edges around its brown fill, not be one wide brown
+    // band. Without a fill (fillOn off) the side lines are the whole symbol,
+    // and earlier nothing at all was drawn then.
+    for (const side of [
+        { width: dbl.leftWidth, color: dbl.leftColor, sign: 1, pieces: dashed },
+        {
+            width: dbl.rightWidth,
+            color: dbl.rightColor,
+            sign: -1,
+            pieces: dbl.mode === 2 ? whole : dashed,
+        },
+    ]) {
+        if (side.width <= 0)
+            continue;
+        const shift = (side.sign * (dbl.width + side.width)) / 2;
+        push(ops, map, side.color, strokePath(path(side.pieces, shift), colorRgb(map, side.color), side.width, DOUBLE_LINE_STYLE));
+    }
 }
 /** Straight pieces per Bezier curve: plenty for symbols a millimetre apart. */
 const BEZIER_STEPS = 12;
@@ -241,68 +328,6 @@ function flattenLine(points) {
 function heading(a, b) {
     return Math.atan2(b.y - a.y, b.x - a.x);
 }
-/**
- * Where symbols repeated along a line stand, as distances from its start.
- *
- * Solid lines (a cliff, a fence): one at `endLength` from each end and the
- * rest evenly between, about `mainLength` apart, so that both ends look the
- * same. A line too short for that gets one in the middle. Dashed lines get one
- * in the middle of each dash, following the same rhythm as `dashArray`.
- */
-function repeatPositions(length, symbol) {
-    const { mainLength, endLength, mainGap } = symbol.dashed;
-    if (!(length > 0) || !(mainLength > 0))
-        return length > 0 ? [length / 2] : [];
-    if (mainGap > 0 && dashArray(symbol)) {
-        const out = [];
-        for (let s = mainLength / 2; s < length; s += mainLength + mainGap)
-            out.push(s);
-        return out;
-    }
-    const usable = length - 2 * Math.max(0, endLength);
-    if (usable <= 0)
-        return [length / 2];
-    const n = Math.max(1, Math.round(usable / mainLength));
-    const step = usable / n;
-    const out = [];
-    for (let i = 0; i <= n; i++)
-        out.push(endLength + i * step);
-    return out;
-}
-/** The places along a flattened line at the given distances from its start. */
-function placesAlong(line, distances) {
-    const pts = line.points;
-    const places = [];
-    let i = 0;
-    let walked = 0;
-    for (const s of distances) {
-        while (i < pts.length - 2) {
-            const piece = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-            if (walked + piece >= s)
-                break;
-            walked += piece;
-            i++;
-        }
-        const a = pts[i];
-        const b = pts[i + 1];
-        const piece = Math.hypot(b.x - a.x, b.y - a.y);
-        const t = piece > 0 ? Math.min(1, Math.max(0, (s - walked) / piece)) : 0;
-        places.push({
-            x: a.x + (b.x - a.x) * t,
-            y: a.y + (b.y - a.y) * t,
-            angle: heading(a, b),
-        });
-    }
-    return places;
-}
-/** The line's length along its straight pieces. */
-function lineLength(line) {
-    let length = 0;
-    for (let i = 1; i < line.points.length; i++) {
-        length += Math.hypot(line.points[i].x - line.points[i - 1].x, line.points[i].y - line.points[i - 1].y);
-    }
-    return length;
-}
 /** The first point on a piece of real length, from `from` in steps of `step`. */
 function nextDistinct(points, from, step) {
     for (let j = from + step; j >= 0 && j < points.length; j += step) {
@@ -319,7 +344,7 @@ function nextDistinct(points, from, step) {
  * cliff, so the pieces are gathered per kind and drawn as one path each,
  * instead of one SVG element per tag.
  */
-function renderLineDecorations(obj, symbol, decorations, map, ops) {
+function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
     const strokes = new Map();
     const fills = new Map();
     const dots = [];
@@ -359,20 +384,36 @@ function renderLineDecorations(obj, symbol, decorations, map, ops) {
             }
         }
     };
+    const pattern = dashPattern(symbol);
+    for (const track of tracks) {
+        const { length } = track;
+        const count = Math.max(1, decorations.primaryCount);
+        const spread = (count - 1) * Math.max(0, decorations.primaryDistance);
+        const { mainLength, endLength } = symbol.dashed;
+        let primary;
+        let secondary;
+        if (pattern) {
+            const dashes = layDashes(track, pattern);
+            primary = dashes.gapCentres;
+            secondary = dashes.unitCentres;
+        }
+        else {
+            primary = laySymbols(track, mainLength, Math.max(0, endLength), spread, true);
+            secondary = primary.slice(1).map((at, i) => (at + primary[i]) / 2);
+        }
+        // Even the shortest line shows what kind of line it is.
+        if (!primary.length)
+            primary = [length / 2];
+        for (const s of grouped(primary, count, decorations.primaryDistance, length))
+            draw(decorations.primary, placeAt(track, s));
+        if (decorations.secondary)
+            for (const s of secondary)
+                draw(decorations.secondary, placeAt(track, s));
+    }
     for (const line of flattenLine(obj.coordinates)) {
         const pts = line.points;
         if (pts.length < 2)
             continue;
-        if (decorations.primary.length) {
-            const count = Math.max(1, decorations.primaryCount);
-            const spread = (count - 1) * decorations.primaryDistance;
-            const length = lineLength(line);
-            const centres = repeatPositions(length, symbol);
-            // Several symbols in a group stand `primaryDistance` apart, centred on the place.
-            const distances = centres.flatMap((c) => Array.from({ length: count }, (_, k) => Math.min(length, Math.max(0, c - spread / 2 + k * decorations.primaryDistance))));
-            for (const at of placesAlong(line, distances))
-                draw(decorations.primary, at);
-        }
         if (decorations.corner.length) {
             for (const i of line.corners) {
                 const p = pts[i];
@@ -411,7 +452,7 @@ function renderLineDecorations(obj, symbol, decorations, map, ops) {
         }
     }
     for (const s of strokes.values()) {
-        push(ops, map, s.color, strokePath(s.d.join(" "), colorRgb(map, s.color), s.width, null, s.style));
+        push(ops, map, s.color, strokePath(s.d.join(" "), colorRgb(map, s.color), s.width, s.style));
     }
     for (const [color, d] of fills)
         push(ops, map, color, fillPath(d.join(" "), colorRgb(map, color)));
@@ -419,91 +460,28 @@ function renderLineDecorations(obj, symbol, decorations, map, ops) {
         push(ops, map, dot.color, dot.markup);
 }
 /**
- * The same line, moved `distance` units to the side.
+ * The dash pattern of a line symbol, or null when it is not dashed.
  *
- * Used for the side lines of double lines. A true parallel curve to a
- * Bezier is not a Bezier, but the offset here is a fraction of a
- * millimetre against curve radii of tens of metres: moving every point
- * (control points included) along the normal cannot be told apart from
- * the true curve at those sizes, and costs nothing.
- *
- * The normal is taken from the direction between the neighbouring points,
- * so that a point in a corner ends up along the angle bisector. Sub-paths
- * (`holeStart`) are handled one by one: a point never borrows a direction
- * from a sub-path it does not belong to.
+ * OCAD builds a line of main lengths with main gaps between, and an end length
+ * at each end. A secondary gap is *cut out of* the middle of each main length,
+ * and the end gap likewise out of each end length.
  */
-function offsetPoints(points, distance) {
-    if (points.length < 2 || distance === 0)
-        return points;
-    // The sub-paths' limits, so that neighbours stay within their own.
-    const bounds = [];
-    let from = 0;
-    for (let i = 1; i < points.length; i++) {
-        if (points[i].holeStart) {
-            bounds.push([from, i - 1]);
-            from = i;
-        }
-    }
-    bounds.push([from, points.length - 1]);
-    const out = points.slice();
-    for (const [first, last] of bounds) {
-        // A closed line's two ends are one corner: both then move the same way.
-        const closed = last - first >= 3 &&
-            points[first].x === points[last].x &&
-            points[first].y === points[last].y;
-        for (let i = first; i <= last; i++) {
-            const before = points[i > first ? i - 1 : closed ? last - 1 : first];
-            const after = points[i < last ? i + 1 : closed ? first + 1 : last];
-            const dx = after.x - before.x;
-            const dy = after.y - before.y;
-            const len = Math.hypot(dx, dy);
-            if (len === 0)
-                continue;
-            // The normal in map coordinates (y up); pathData flips y for the
-            // screen, so left and right swap there. Only visible when the edges
-            // have different colours, which almost never happens.
-            out[i] = {
-                ...points[i],
-                x: points[i].x - (dy / len) * distance,
-                y: points[i].y + (dx / len) * distance,
-            };
-        }
-    }
-    return out;
-}
-/**
- * The dash pattern as a `stroke-dasharray`.
- *
- * OCAD describes a dashed line symbol with five measures: the main dash's
- * length, the main gap between dashes, a secondary gap, and a dash and gap
- * of their own for the line's ends. The secondary gap is *cut out of* the
- * main dash and splits it in two halves: adding up the halves and the gap
- * gives back the main length.
- *
- * With both gaps set, all four numbers are needed: half, secondary gap,
- * half, main gap. SVG repeats the whole list, which gives exactly that
- * rhythm. With only one gap, two numbers are enough.
- *
- * The end measures are not used: a `stroke-dasharray` has no notion of
- * the first and last dash being different.
- */
-function dashArray(symbol) {
-    const { mainLength, mainGap, secondaryGap, endGap } = symbol.dashed;
-    if (!mainGap && !secondaryGap && !endGap)
+function dashPattern(symbol) {
+    const { mainLength, mainGap, secondaryGap, endLength, endGap } = symbol.dashed;
+    if (!(mainLength > 0) || !(mainGap > 0 || secondaryGap > 0))
         return null;
-    if (!mainLength)
+    // A gap longer than the dash it is cut from leaves nothing to draw.
+    if (secondaryGap >= mainLength)
         return null;
-    const dash = secondaryGap ? (mainLength - secondaryGap) / 2 : mainLength;
-    // A dash no longer than zero cannot be drawn, and a negative number
-    // makes the browser throw away the whole pattern.
-    if (!(dash > 0))
-        return null;
-    if (secondaryGap && mainGap)
-        return `${dash} ${secondaryGap} ${dash} ${mainGap}`;
-    const gap = secondaryGap || mainGap || endGap;
-    if (!gap)
-        return null;
-    return `${dash} ${gap}`;
+    const unit = (length, gap) => gap > 0 && gap < length
+        ? { dashes: [(length - gap) / 2, (length - gap) / 2], gaps: [gap] }
+        : { dashes: [length], gaps: [] };
+    return {
+        unit: unit(mainLength, secondaryGap),
+        gap: Math.max(0, mainGap),
+        ...(endLength > 0 ? { end: unit(endLength, endGap) } : {}),
+        centreClosure: true,
+    };
 }
 function renderAreaObject(obj, symbol, map, ops) {
     const d = pathData(obj.coordinates, true);
@@ -563,7 +541,7 @@ function renderElement(el, place, map) {
     const points = el.points.map(place);
     switch (el.type) {
         case "line":
-            return strokePath(pathData(points, false), color, el.lineWidth, null, el.lineStyle);
+            return strokePath(pathData(points, false), color, el.lineWidth, el.lineStyle);
         case "area":
             return fillPath(pathData(points, true), color);
         case "circle": {
@@ -595,13 +573,15 @@ function renderTextObject(obj, symbol, map, ops) {
 }
 /** OCAD stores no style for a double line's fill and side lines: flat ends, sharp corners. */
 const DOUBLE_LINE_STYLE = 4;
+/** Whether a line style has pointed ends, see `OcadLineStyle`. */
+const isPointed = (style) => style === 2 || style === 3 || style === 6;
 /** An OCAD line style as SVG's line cap and join, see `OcadLineStyle`. */
 function capAndJoin(style) {
     switch (style) {
         case 1:
             return { cap: "round", join: "round" };
-        // Pointed ends: SVG has none, so they are drawn flat. OCAD always rounds
-        // the corners of these lines, whatever the number says.
+        // Pointed ends are drawn as shapes of their own, see `linePieces`. OCAD
+        // always rounds the corners of these lines, whatever the number says.
         case 2:
         case 3:
         case 6:
@@ -617,11 +597,11 @@ function capAndJoin(style) {
  * half the line's width into each gap of a dashed line, and closed a vehicle
  * track's gaps (0.25 mm in a 0.35 mm line), so that it looked like a road.
  */
-function strokePath(d, color, width, dash, style = 1) {
+function strokePath(d, color, width, style = 1) {
     if (width <= 0 || !d)
         return "";
     const { cap, join } = capAndJoin(style);
-    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="${cap}" stroke-linejoin="${join}"${dash ? ` stroke-dasharray="${dash}"` : ""} />`;
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="${cap}" stroke-linejoin="${join}" />`;
 }
 function fillPath(d, color, opacity = 1) {
     if (!d)

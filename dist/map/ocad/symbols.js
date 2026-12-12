@@ -112,8 +112,8 @@ function readLineSymbol(reader, base, onUnknown) {
     const lineColor = reader.smallInt();
     const lineWidth = reader.smallInt();
     const lineStyle = reader.smallInt();
-    reader.smallInt(); // distance from start
-    reader.smallInt(); // distance to end
+    const startOffset = reader.smallInt();
+    const endOffset = reader.smallInt();
     const mainLength = reader.smallInt();
     const endLength = reader.smallInt();
     const mainGap = reader.smallInt();
@@ -130,8 +130,8 @@ function readLineSymbol(reader, base, onUnknown) {
     const dblWidth = reader.smallInt();
     const dblLeftWidth = reader.smallInt();
     const dblRightWidth = reader.smallInt();
-    reader.smallInt(); // double-line dash length
-    reader.smallInt(); // double-line dash gap
+    const dblDashLength = reader.smallInt();
+    const dblDashGap = reader.smallInt();
     reader.skip(6); // version-specific tail (background color / reserved words)
     reader.word(); // decrease-towards-end mode
     reader.skip(4); // decrease parameters
@@ -147,15 +147,26 @@ function readLineSymbol(reader, base, onUnknown) {
     reader.byte(); // reserved
     // The decorations along the line (a cliff's tags, a fence's ticks, a
     // power line's pylons). Unknown primitives in them are not reported, as
-    // elsewhere in line symbols. The secondary symbols (between the primary
-    // ones) are read past: they are rare and not drawn.
+    // elsewhere in line symbols.
     const primary = readSymbolElements(reader, primDataSize);
-    readSymbolElements(reader, secDataSize);
+    const secondary = readSymbolElements(reader, secDataSize);
     const corner = readSymbolElements(reader, cornerDataSize);
     const start = readSymbolElements(reader, startDataSize);
     const end = readSymbolElements(reader, endDataSize);
-    const decorations = primary.length || corner.length || start.length || end.length
-        ? { primary, primaryCount, primaryDistance, corner, start, end }
+    const decorations = primary.length ||
+        secondary.length ||
+        corner.length ||
+        start.length ||
+        end.length
+        ? {
+            primary,
+            primaryCount,
+            primaryDistance,
+            ...(secondary.length ? { secondary } : {}),
+            corner,
+            start,
+            end,
+        }
         : undefined;
     return {
         kind: "line",
@@ -164,6 +175,14 @@ function readLineSymbol(reader, base, onUnknown) {
         lineWidth,
         lineStyle,
         dashed: { mainLength, mainGap, secondaryGap, endLength, endGap },
+        ...(startOffset > 0 || endOffset > 0
+            ? {
+                offsets: {
+                    start: Math.max(0, startOffset),
+                    end: Math.max(0, endOffset),
+                },
+            }
+            : {}),
         ...(decorations ? { decorations } : {}),
         ...(dblMode > 0
             ? {
@@ -176,6 +195,9 @@ function readLineSymbol(reader, base, onUnknown) {
                     width: dblWidth,
                     leftWidth: dblLeftWidth,
                     rightWidth: dblRightWidth,
+                    ...(dblMode > 1
+                        ? { dashLength: dblDashLength, dashGap: dblDashGap }
+                        : {}),
                 },
             }
             : {}),
