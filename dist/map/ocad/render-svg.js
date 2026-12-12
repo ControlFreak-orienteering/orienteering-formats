@@ -153,7 +153,7 @@ function renderLineObject(obj, symbol, map, ops) {
     const d = pathData(obj.coordinates, false);
     const dash = dashArray(symbol);
     if (symbol.framing && symbol.framing.width > 0) {
-        push(ops, map, symbol.framing.color, strokePath(d, colorRgb(map, symbol.framing.color), symbol.framing.width, dash));
+        push(ops, map, symbol.framing.color, strokePath(d, colorRgb(map, symbol.framing.color), symbol.framing.width, dash, symbol.framing.style));
     }
     if (symbol.doubleLine) {
         const dbl = symbol.doubleLine;
@@ -161,7 +161,7 @@ function renderLineObject(obj, symbol, map, ops) {
         // the symbol's whole width. Filling the whole width made roads too wide,
         // and gave them the fill colour all the way out to the edge.
         if (dbl.fillOn && dbl.width > 0) {
-            push(ops, map, dbl.fillColor, strokePath(d, colorRgb(map, dbl.fillColor), dbl.width, null));
+            push(ops, map, dbl.fillColor, strokePath(d, colorRgb(map, dbl.fillColor), dbl.width, null, DOUBLE_LINE_STYLE));
         }
         // The side lines. They lie outside the middle part, one on each side, and
         // are drawn one by one in their own colour and colour layer: a road
@@ -176,11 +176,11 @@ function renderLineObject(obj, symbol, map, ops) {
                 continue;
             const shift = (side.sign * (dbl.width + side.width)) / 2;
             const sideD = pathData(offsetPoints(obj.coordinates, shift), false);
-            push(ops, map, side.color, strokePath(sideD, colorRgb(map, side.color), side.width, null));
+            push(ops, map, side.color, strokePath(sideD, colorRgb(map, side.color), side.width, null, DOUBLE_LINE_STYLE));
         }
     }
     if (symbol.lineWidth > 0) {
-        push(ops, map, symbol.lineColor, strokePath(d, colorRgb(map, symbol.lineColor), symbol.lineWidth, dash));
+        push(ops, map, symbol.lineColor, strokePath(d, colorRgb(map, symbol.lineColor), symbol.lineWidth, dash, symbol.lineStyle));
     }
     if (symbol.decorations)
         renderLineDecorations(obj, symbol, symbol.decorations, map, ops);
@@ -336,10 +336,11 @@ function renderLineDecorations(obj, symbol, decorations, map, ops) {
             if (el.type === "line") {
                 if (el.lineWidth <= 0)
                     continue;
-                const key = `${el.color}|${el.lineWidth}`;
+                const key = `${el.color}|${el.lineWidth}|${el.lineStyle}`;
                 const entry = strokes.get(key) ?? {
                     color: el.color,
                     width: el.lineWidth,
+                    ...(el.lineStyle === undefined ? {} : { style: el.lineStyle }),
                     d: [],
                 };
                 entry.d.push(pathData(points, false));
@@ -410,7 +411,7 @@ function renderLineDecorations(obj, symbol, decorations, map, ops) {
         }
     }
     for (const s of strokes.values()) {
-        push(ops, map, s.color, strokePath(s.d.join(" "), colorRgb(map, s.color), s.width, null));
+        push(ops, map, s.color, strokePath(s.d.join(" "), colorRgb(map, s.color), s.width, null, s.style));
     }
     for (const [color, d] of fills)
         push(ops, map, color, fillPath(d.join(" "), colorRgb(map, color)));
@@ -446,9 +447,13 @@ function offsetPoints(points, distance) {
     bounds.push([from, points.length - 1]);
     const out = points.slice();
     for (const [first, last] of bounds) {
+        // A closed line's two ends are one corner: both then move the same way.
+        const closed = last - first >= 3 &&
+            points[first].x === points[last].x &&
+            points[first].y === points[last].y;
         for (let i = first; i <= last; i++) {
-            const before = points[Math.max(first, i - 1)];
-            const after = points[Math.min(last, i + 1)];
+            const before = points[i > first ? i - 1 : closed ? last - 1 : first];
+            const after = points[i < last ? i + 1 : closed ? first + 1 : last];
             const dx = after.x - before.x;
             const dy = after.y - before.y;
             const len = Math.hypot(dx, dy);
@@ -558,7 +563,7 @@ function renderElement(el, place, map) {
     const points = el.points.map(place);
     switch (el.type) {
         case "line":
-            return strokePath(pathData(points, false), color, el.lineWidth, null);
+            return strokePath(pathData(points, false), color, el.lineWidth, null, el.lineStyle);
         case "area":
             return fillPath(pathData(points, true), color);
         case "circle": {
@@ -588,10 +593,35 @@ function renderTextObject(obj, symbol, map, ops) {
     const markup = `<text x="${p.x}" y="${-p.y}" fill="${colorRgb(map, symbol.fontColor)}" font-family="${escapeXml(symbol.fontName || "sans-serif")}" font-size="${fontSize}" font-weight="${symbol.bold ? "bold" : "normal"}" font-style="${symbol.italic ? "italic" : "normal"}" text-anchor="${anchor}">${tspans}</text>`;
     push(ops, map, symbol.fontColor, markup);
 }
-function strokePath(d, color, width, dash) {
+/** OCAD stores no style for a double line's fill and side lines: flat ends, sharp corners. */
+const DOUBLE_LINE_STYLE = 4;
+/** An OCAD line style as SVG's line cap and join, see `OcadLineStyle`. */
+function capAndJoin(style) {
+    switch (style) {
+        case 1:
+            return { cap: "round", join: "round" };
+        // Pointed ends: SVG has none, so they are drawn flat. OCAD always rounds
+        // the corners of these lines, whatever the number says.
+        case 2:
+        case 3:
+        case 6:
+            return { cap: "butt", join: "round" };
+        case 4:
+            return { cap: "butt", join: "miter" };
+        default:
+            return { cap: "butt", join: "bevel" };
+    }
+}
+/**
+ * A stroked path. The ends matter for more than looks: round ends stick out
+ * half the line's width into each gap of a dashed line, and closed a vehicle
+ * track's gaps (0.25 mm in a 0.35 mm line), so that it looked like a road.
+ */
+function strokePath(d, color, width, dash, style = 1) {
     if (width <= 0 || !d)
         return "";
-    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""} />`;
+    const { cap, join } = capAndJoin(style);
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="${cap}" stroke-linejoin="${join}"${dash ? ` stroke-dasharray="${dash}"` : ""} />`;
 }
 function fillPath(d, color, opacity = 1) {
     if (!d)
@@ -601,6 +631,8 @@ function fillPath(d, color, opacity = 1) {
 /**
  * Converts OCAD's flagged vertex list into an SVG path `d` string,
  * following the sub-path/hole and Bezier-curve flags on each vertex.
+ * A line that ends where it starts is closed, so that the corner there is
+ * drawn like the others and not as two ends.
  * Y is negated throughout so map "up" renders as screen "up" (SVG's Y
  * axis points down).
  */
@@ -611,6 +643,10 @@ function pathData(points, closeSubPaths) {
     let subPathStart = points[0];
     let pendingCp1 = null;
     let pendingCp2 = null;
+    let startIndex = 0;
+    const endsAtStart = (last) => last - startIndex >= 3 &&
+        points[last].x === subPathStart.x &&
+        points[last].y === subPathStart.y;
     segments.push(`M ${subPathStart.x} ${-subPathStart.y}`);
     for (let i = 0; i < points.length; i++) {
         const p = points[i];
@@ -627,6 +663,9 @@ function pathData(points, closeSubPaths) {
         if (p.holeStart) {
             if (closeSubPaths)
                 segments.push(`L ${subPathStart.x} ${-subPathStart.y} Z`);
+            else if (endsAtStart(i - 1))
+                segments.push("Z");
+            startIndex = i;
             subPathStart = p;
             segments.push(`M ${p.x} ${-p.y}`);
             continue;
@@ -641,6 +680,8 @@ function pathData(points, closeSubPaths) {
     }
     if (closeSubPaths)
         segments.push(`L ${subPathStart.x} ${-subPathStart.y} Z`);
+    else if (endsAtStart(points.length - 1))
+        segments.push("Z");
     return segments.join(" ");
 }
 /**

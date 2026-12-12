@@ -45,12 +45,22 @@ export interface SymbolBase {
   hidden: boolean;
 }
 
+/**
+ * How a line's corners and ends are drawn, as the number OCAD stores:
+ * 0 = bevelled corners and flat ends, 1 = round corners and round ends,
+ * 2 = bevelled and pointed, 3 = round and pointed, 4 = mitred (sharp) and flat,
+ * 6 = mitred and pointed. Other values are treated as 0.
+ */
+export type OcadLineStyle = number;
+
 /** One drawing primitive of a point symbol (or of an area's structure tile). */
 export interface PointSymbolElement {
   type: "line" | "area" | "circle" | "dot";
   color: number;
   lineWidth: number;
   diameter: number;
+  /** How a line's ends and corners are drawn, see `OcadLineStyle`. Absent = round. */
+  lineStyle?: OcadLineStyle;
   points: OcadPoint[];
 }
 
@@ -65,6 +75,8 @@ export interface LineSymbol extends SymbolBase {
   kind: "line";
   lineColor: number;
   lineWidth: number;
+  /** The main line's ends and corners. Absent = round. */
+  lineStyle?: OcadLineStyle;
   dashed: {
     mainLength: number;
     mainGap: number;
@@ -82,7 +94,8 @@ export interface LineSymbol extends SymbolBase {
     leftWidth: number;
     rightWidth: number;
   };
-  framing?: { color: number; width: number };
+  /** A wider line under the main one. `style` is its ends and corners; absent = round. */
+  framing?: { color: number; width: number; style?: OcadLineStyle };
   /** Symbols drawn along the line, see `LineDecorations`. Absent when there are none. */
   decorations?: LineDecorations;
 }

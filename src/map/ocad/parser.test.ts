@@ -241,3 +241,15 @@ describe("symbols drawn from more than one primitive", () => {
     },
   );
 });
+
+describe("line styles", () => {
+  it.each(ALL_VERSIONS)("reads a line symbol's style (version %s)", (version) => {
+    const map = parseOcadFile(
+      new OcdFileBuilder(version)
+        .addColor(0, "Black", [0, 0, 0, 100])
+        .addLineSymbol({ symNum: 504000, lineColor: 0, lineWidth: 35, lineStyle: 4 })
+        .build(),
+    );
+    expect(map.symbolsByNumber.get(504000)).toMatchObject({ kind: "line", lineStyle: 4 });
+  });
+});

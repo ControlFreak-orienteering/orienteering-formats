@@ -75,6 +75,8 @@ export declare class OcdFileBuilder {
     addLineSymbol(spec: SymbolBase & {
         lineColor: number;
         lineWidth: number;
+        /** Ends and corners, see `OcadLineStyle`; 0 when left out. */
+        lineStyle?: number;
         mainLength?: number;
         mainGap?: number;
     }): this;

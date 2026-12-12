@@ -149,7 +149,7 @@ export class OcdFileBuilder {
                 this.symbolHeader(w, spec, 2);
                 w.smallInt(spec.lineColor);
                 w.smallInt(spec.lineWidth);
-                w.smallInt(0); // line style
+                w.smallInt(spec.lineStyle ?? 0); // line style
                 w.smallInt(0); // dist from start
                 w.smallInt(0); // dist to end
                 w.smallInt(spec.mainLength ?? 0);

@@ -4,6 +4,7 @@ import type {
   LineSymbol,
   MapObject,
   OcadColor,
+  OcadLineStyle,
   OcadPoint,
   ParsedOcadMap,
   PointSymbol,
@@ -256,6 +257,7 @@ function renderLineObject(
         colorRgb(map, symbol.framing.color),
         symbol.framing.width,
         dash,
+        symbol.framing.style,
       ),
     );
   }
@@ -271,7 +273,13 @@ function renderLineObject(
         ops,
         map,
         dbl.fillColor,
-        strokePath(d, colorRgb(map, dbl.fillColor), dbl.width, null),
+        strokePath(
+          d,
+          colorRgb(map, dbl.fillColor),
+          dbl.width,
+          null,
+          DOUBLE_LINE_STYLE,
+        ),
       );
     }
 
@@ -291,7 +299,13 @@ function renderLineObject(
         ops,
         map,
         side.color,
-        strokePath(sideD, colorRgb(map, side.color), side.width, null),
+        strokePath(
+          sideD,
+          colorRgb(map, side.color),
+          side.width,
+          null,
+          DOUBLE_LINE_STYLE,
+        ),
       );
     }
   }
@@ -301,7 +315,13 @@ function renderLineObject(
       ops,
       map,
       symbol.lineColor,
-      strokePath(d, colorRgb(map, symbol.lineColor), symbol.lineWidth, dash),
+      strokePath(
+        d,
+        colorRgb(map, symbol.lineColor),
+        symbol.lineWidth,
+        dash,
+        symbol.lineStyle,
+      ),
     );
   }
 
@@ -477,7 +497,7 @@ function renderLineDecorations(
 ): void {
   const strokes = new Map<
     string,
-    { color: number; width: number; d: string[] }
+    { color: number; width: number; style?: OcadLineStyle; d: string[] }
   >();
   const fills = new Map<number, string[]>();
   const dots: { color: number; markup: string }[] = [];
@@ -494,10 +514,11 @@ function renderLineDecorations(
       const points = el.points.map(place);
       if (el.type === "line") {
         if (el.lineWidth <= 0) continue;
-        const key = `${el.color}|${el.lineWidth}`;
+        const key = `${el.color}|${el.lineWidth}|${el.lineStyle}`;
         const entry = strokes.get(key) ?? {
           color: el.color,
           width: el.lineWidth,
+          ...(el.lineStyle === undefined ? {} : { style: el.lineStyle }),
           d: [],
         };
         entry.d.push(pathData(points, false));
@@ -580,7 +601,13 @@ function renderLineDecorations(
       ops,
       map,
       s.color,
-      strokePath(s.d.join(" "), colorRgb(map, s.color), s.width, null),
+      strokePath(
+        s.d.join(" "),
+        colorRgb(map, s.color),
+        s.width,
+        null,
+        s.style,
+      ),
     );
   }
   for (const [color, d] of fills)
@@ -618,9 +645,14 @@ function offsetPoints(points: OcadPoint[], distance: number): OcadPoint[] {
 
   const out = points.slice();
   for (const [first, last] of bounds) {
+    // A closed line's two ends are one corner: both then move the same way.
+    const closed =
+      last - first >= 3 &&
+      points[first]!.x === points[last]!.x &&
+      points[first]!.y === points[last]!.y;
     for (let i = first; i <= last; i++) {
-      const before = points[Math.max(first, i - 1)]!;
-      const after = points[Math.min(last, i + 1)]!;
+      const before = points[i > first ? i - 1 : closed ? last - 1 : first]!;
+      const after = points[i < last ? i + 1 : closed ? first + 1 : last]!;
       const dx = after.x - before.x;
       const dy = after.y - before.y;
       const len = Math.hypot(dx, dy);
@@ -765,7 +797,13 @@ function renderElement(
   const points = el.points.map(place);
   switch (el.type) {
     case "line":
-      return strokePath(pathData(points, false), color, el.lineWidth, null);
+      return strokePath(
+        pathData(points, false),
+        color,
+        el.lineWidth,
+        null,
+        el.lineStyle,
+      );
     case "area":
       return fillPath(pathData(points, true), color);
     case "circle": {
@@ -805,14 +843,42 @@ function renderTextObject(
   push(ops, map, symbol.fontColor, markup);
 }
 
+/** OCAD stores no style for a double line's fill and side lines: flat ends, sharp corners. */
+const DOUBLE_LINE_STYLE: OcadLineStyle = 4;
+
+/** An OCAD line style as SVG's line cap and join, see `OcadLineStyle`. */
+function capAndJoin(style: OcadLineStyle): { cap: string; join: string } {
+  switch (style) {
+    case 1:
+      return { cap: "round", join: "round" };
+    // Pointed ends: SVG has none, so they are drawn flat. OCAD always rounds
+    // the corners of these lines, whatever the number says.
+    case 2:
+    case 3:
+    case 6:
+      return { cap: "butt", join: "round" };
+    case 4:
+      return { cap: "butt", join: "miter" };
+    default:
+      return { cap: "butt", join: "bevel" };
+  }
+}
+
+/**
+ * A stroked path. The ends matter for more than looks: round ends stick out
+ * half the line's width into each gap of a dashed line, and closed a vehicle
+ * track's gaps (0.25 mm in a 0.35 mm line), so that it looked like a road.
+ */
 function strokePath(
   d: string,
   color: string,
   width: number,
   dash: string | null,
+  style: OcadLineStyle = 1,
 ): string {
   if (width <= 0 || !d) return "";
-  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""} />`;
+  const { cap, join } = capAndJoin(style);
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="${cap}" stroke-linejoin="${join}"${dash ? ` stroke-dasharray="${dash}"` : ""} />`;
 }
 
 function fillPath(d: string, color: string, opacity = 1): string {
@@ -823,6 +889,8 @@ function fillPath(d: string, color: string, opacity = 1): string {
 /**
  * Converts OCAD's flagged vertex list into an SVG path `d` string,
  * following the sub-path/hole and Bezier-curve flags on each vertex.
+ * A line that ends where it starts is closed, so that the corner there is
+ * drawn like the others and not as two ends.
  * Y is negated throughout so map "up" renders as screen "up" (SVG's Y
  * axis points down).
  */
@@ -832,6 +900,11 @@ function pathData(points: OcadPoint[], closeSubPaths: boolean): string {
   let subPathStart = points[0]!;
   let pendingCp1: OcadPoint | null = null;
   let pendingCp2: OcadPoint | null = null;
+  let startIndex = 0;
+  const endsAtStart = (last: number) =>
+    last - startIndex >= 3 &&
+    points[last]!.x === subPathStart.x &&
+    points[last]!.y === subPathStart.y;
 
   segments.push(`M ${subPathStart.x} ${-subPathStart.y}`);
 
@@ -850,6 +923,8 @@ function pathData(points: OcadPoint[], closeSubPaths: boolean): string {
     if (p.holeStart) {
       if (closeSubPaths)
         segments.push(`L ${subPathStart.x} ${-subPathStart.y} Z`);
+      else if (endsAtStart(i - 1)) segments.push("Z");
+      startIndex = i;
       subPathStart = p;
       segments.push(`M ${p.x} ${-p.y}`);
       continue;
@@ -865,6 +940,7 @@ function pathData(points: OcadPoint[], closeSubPaths: boolean): string {
   }
 
   if (closeSubPaths) segments.push(`L ${subPathStart.x} ${-subPathStart.y} Z`);
+  else if (endsAtStart(points.length - 1)) segments.push("Z");
 
   return segments.join(" ");
 }
