@@ -381,7 +381,7 @@ describe("a .prj file's grid", () => {
   it("is null for another datum, another projection, feet and other text", () => {
     expect(projectionFromWkt(RT90)).toBeNull();
     expect(projectionFromWkt(NEW_YORK_FEET)).toBeNull();
-    expect(projectionFromWkt(UTM32_ESRI.replace('UNIT["Metre",1.0]', 'UNIT["Foot",0.3048]'))).toBeNull();
+    expect(projectionFromWkt(UTM32_ESRI.replace('UNIT["Meter",1.0]', 'UNIT["Foot",0.3048]'))).toBeNull();
     expect(projectionFromWkt(UTM32_ESRI.replace('PRIMEM["Greenwich",0.0]', 'PRIMEM["Paris",2.337]'))).toBeNull();
     expect(projectionFromWkt("EPSG:25832")).toBeNull();
     expect(projectionFromWkt("")).toBeNull();
