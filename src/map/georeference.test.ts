@@ -272,6 +272,24 @@ describe("more grids used for orienteering maps", () => {
     [25832, 55.68, 12.57, 724436.415, 6176243.255],
     [3059, 56.95, 24.1, 506082.931, 311824.626],
     [3346, 54.69, 25.28, 582524.028, 6062260.637],
+    // NAD83: UTM and Canada's MTM, in its several realisations.
+    [26910, 49.28, -123.12, 491272.204, 5458589.738],
+    [26918, 45.5, -73.57, 611721.14, 5039491.007],
+    [2959, 45.42, -75.7, 445233.863, 5029847.094],
+    [2955, 51.05, -114.07, 705357.166, 5659470.216],
+    [3159, 48.38, -89.25, 777649.463, 5365334.069],
+    [3158, 49.9, -97.14, 633573.081, 5529171.035],
+    [3761, 47.56, -52.71, 371362.514, 5268814.773],
+    [22717, 43.65, -79.38, 630643.985, 4834275.332],
+    [6347, 40.71, -74.0, 584469.716, 4507045.933],
+    [3717, 47.6, -122.33, 550364.002, 5272060.9],
+    [3372, 52.9, 172.9, 627797.759, 5862836.769],
+    [32188, 45.5, -73.57, 299329.483, 5040011.042],
+    [2950, 45.5, -73.57, 299329.483, 5040011.042],
+    [2952, 43.65, -79.38, 314480.174, 4834457.784],
+    [26891, 42.9, -82.4, 312966.491, 4751140.398],
+    [26898, 47.56, -52.71, 326622.538, 5269019.543],
+    [32192, 46.5, -81.0, 304800.0, 5151148.861],
   ];
 
   it.each(vectors)(
@@ -298,6 +316,14 @@ describe("more grids used for orienteering maps", () => {
       [20023, 7856],
       [8006, 25831],
       [8008, 25833],
+      [62001, 26901],
+      [62002, 26902],
+      [62004, 26903],
+      [62011, 26910],
+      [62019, 26918],
+      [62024, 26923],
+      [63001, 25828],
+      [63011, 25838],
     ];
     for (const [ocad, epsg] of pairs) {
       expect(projectionForOcadGrid(ocad), `OCAD ${ocad}`).toEqual(
@@ -305,5 +331,30 @@ describe("more grids used for orienteering maps", () => {
       );
       expect(projectionForOcadGrid(ocad), `OCAD ${ocad}`).not.toBeNull();
     }
+  });
+
+  it("has no NAD83 zone for the number OCAD skips, or past the last one", () => {
+    for (const grid of [62000, 62003, 62025, 63012])
+      expect(projectionForOcadGrid(grid)).toBeNull();
+  });
+
+  it("reads NAD83 in a PROJ.4 string, but not NAD27", () => {
+    expect(projectionFromProj4("+proj=utm +zone=18 +datum=NAD83")).toEqual(
+      utmProjection(18, false),
+    );
+    expect(projectionFromProj4("+init=epsg:26918")).toEqual(
+      utmProjection(18, false),
+    );
+    // NAD27 lies tens to hundreds of metres away. EPSG:26718 is NAD27 / UTM 18N.
+    expect(projectionFromProj4("+proj=utm +zone=18 +datum=NAD27")).toBeNull();
+    expect(projectionForEpsg(26718)).toBeNull();
+  });
+
+  it("does not take the codes next to the NAD83 runs", () => {
+    for (const code of [
+      26900, 26924, 2953, 2954, 2963, 3161, 3762, 22206, 22223, 22506, 32180,
+      32198, 22647,
+    ])
+      expect(projectionForEpsg(code), `EPSG:${code}`).toBeNull();
   });
 });
