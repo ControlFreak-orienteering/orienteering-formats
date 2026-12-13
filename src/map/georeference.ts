@@ -8,7 +8,7 @@
  * systems read.
  *
  * Only transverse Mercator grids are converted, and only those on WGS84 or
- * ETRS89. That covers UTM, SWEREF 99 and the Finnish ETRS-GK zones, which
+ * a datum within a couple of metres of it: ETRS89, GDA and NAD83. That covers UTM, SWEREF 99 and the Finnish ETRS-GK zones, which
  * in practice is all Nordic orienteering. Older national systems (RT 90,
  * ED 50, NGO 1948, KKJ, OSGB) also need a datum transformation, and no
  * coordinates are better than coordinates a hundred metres off: they give
@@ -107,6 +107,70 @@ export function utmProjection(
 /** SWEREF 99's twelve local zones, in EPSG order from 3007. */
 const SWEREF99_LOCAL_MERIDIANS = [12, 13.5, 15, 16.5, 18, 14.25, 15.75, 17.25, 18.75, 20.25, 21.75, 23.25]; // prettier-ignore
 
+/** NAD83 / UTM in EPSG's numbers, as runs of zones: first code, first zone, last zone. */
+const NAD83_UTM: readonly (readonly [number, number, number])[] = [
+  [26901, 1, 23], // NAD83
+  [3372, 59, 60],
+  [9712, 24, 24],
+  [2955, 11, 13], // NAD83(CSRS), Canada
+  [2958, 17, 21],
+  [3154, 7, 10],
+  [3158, 14, 16],
+  [3761, 22, 22],
+  [9709, 23, 23],
+  [9713, 24, 24],
+  [22207, 7, 22], // NAD83(CSRS)v2, v3, v4, v6, v7 and v8
+  [22307, 7, 22],
+  [22407, 7, 22],
+  [22607, 7, 22],
+  [22707, 7, 22],
+  [22807, 7, 22],
+  [3740, 10, 19], // NAD83(HARN), USA
+  [3750, 4, 5],
+  [3706, 59, 60], // NAD83(NSRS2007)
+  [3708, 1, 19],
+  [6328, 59, 60], // NAD83(2011)
+  [6330, 1, 19],
+  [6634, 4, 5], // NAD83(PA11), Hawaii
+];
+
+/** The northern UTM zone of an EPSG code for NAD83 / UTM, or `null` for another code. */
+function nad83UtmZone(code: number): number | null {
+  return zoneIn(NAD83_UTM, code);
+}
+
+/**
+ * Canada's Modified Transverse Mercator, used in Québec, Ontario and the Atlantic provinces:
+ * three degrees wide zones, 1 in Newfoundland to 17 in Ontario.
+ */
+const MTM_MERIDIANS = [-53, -56, -58.5, -61.5, -64.5, -67.5, -70.5, -73.5, -76.5, -79.5, -82.5, -81, -84, -87, -90, -93, -96]; // prettier-ignore
+
+const CANADIAN_MTM: readonly (readonly [number, number, number])[] = [
+  [32181, 1, 17], // NAD83
+  [2945, 3, 10], // NAD83(CSRS)
+  [26891, 11, 17],
+  [26898, 1, 2],
+  [22348, 8, 17], // NAD83(CSRS)v3
+  [22641, 1, 6], // NAD83(CSRS)v6
+  [22648, 8, 17],
+];
+
+function canadianMtmZone(code: number): number | null {
+  return zoneIn(CANADIAN_MTM, code);
+}
+
+function zoneIn(
+  runs: readonly (readonly [number, number, number])[],
+  code: number,
+): number | null {
+  if (!Number.isInteger(code)) return null;
+  for (const [first, from, to] of runs) {
+    const zone = code - first + from;
+    if (code >= first && zone <= to) return zone;
+  }
+  return null;
+}
+
 /**
  * The projection for an EPSG code, or `null` for codes this module cannot
  * compute with; see the module comment for which they are and why.
@@ -150,6 +214,11 @@ export function projectionForEpsg(code: number): TransverseMercator | null {
   if (code >= 3126 && code <= 3138) return tm(19 + (code - 3126), 1, 500000);
   // ETRS89 / UTM-zon 28N–38N.
   if (code >= 25828 && code <= 25838) return utmProjection(code - 25800, false);
+  // NAD83, in all its realisations: one to two metres from WGS84, as the GDA grids are.
+  const nad83 = nad83UtmZone(code);
+  if (nad83 !== null) return utmProjection(nad83, false);
+  const mtm = canadianMtmZone(code);
+  if (mtm !== null) return tm(MTM_MERIDIANS[mtm - 1]!, 0.9999, 304800);
   // WGS 84 / UTM, northern and southern hemisphere.
   if (code >= 32601 && code <= 32660) return utmProjection(code - 32600, false);
   if (code >= 32701 && code <= 32760) return utmProjection(code - 32700, true);
@@ -201,6 +270,12 @@ export function projectionForOcadGrid(
   if (grid === 48 && zone === 1) return projectionForEpsg(2180);
   if (grid === 48 && zone >= 2 && zone <= 5)
     return projectionForEpsg(2174 + zone);
+  // NAD83 / UTM 1N–23N. OCAD's numbers skip 3, so from 4 on they are one above the zone.
+  if (grid === 62 && zone >= 1 && zone <= 24 && zone !== 3)
+    return projectionForEpsg(26900 + (zone < 3 ? zone : zone - 1));
+  // ETRS89 / UTM 28N–38N.
+  if (grid === 63 && zone >= 1 && zone <= 11)
+    return projectionForEpsg(25827 + zone);
   return null;
 }
 
@@ -208,13 +283,13 @@ export function projectionForOcadGrid(
  * Are the string's coordinates already on WGS84?
  *
  * A missing datum means WGS84 in PROJ, so silence is accepted. If anything
- * other than WGS84 or GRS 80 is named, or there is a `+towgs84` with
+ * other than WGS84, NAD83 or GRS 80 is named, or there is a `+towgs84` with
  * anything but zeros, a datum transformation is needed, and then nothing
  * is converted at all.
  */
 function datumIsWgs84Like(spec: string): boolean {
   const named = /\+(?:datum|ellps)\s*=\s*(\S+)/i.exec(spec);
-  if (named && !/^(WGS84|GRS80|ETRS89)$/i.test(named[1]!)) return false;
+  if (named && !/^(WGS84|GRS80|ETRS89|NAD83)$/i.test(named[1]!)) return false;
   const shift = /\+towgs84\s*=\s*(\S+)/i.exec(spec);
   return !shift || shift[1]!.split(",").every((v) => Number(v) === 0);
 }
