@@ -77,6 +77,16 @@ describe("writePurplePen", () => {
     expect(elements(text, "course-appearance")[0]!.getAttribute("scale-sizes")).toBe("RelativeTo15000");
   });
 
+  it("gives the automatic print area on Letter when asked, and on A4 otherwise", () => {
+    const page = (paper?: "A4" | "Letter") => {
+      const { text } = writePurplePen(SET, { scale: 10000, ...(paper ? { paper } : {}) });
+      const area = elements(text, "print-area")[0]!;
+      return [area.getAttribute("page-width"), area.getAttribute("page-height")];
+    };
+    expect(page()).toEqual(["827", "1169"]);
+    expect(page("Letter")).toEqual(["850", "1100"]);
+  });
+
   it("splits a forked course into its variations", () => {
     const forked: CourseSet = {
       ...SET,

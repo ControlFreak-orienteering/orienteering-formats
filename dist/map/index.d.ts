@@ -10,7 +10,7 @@
  * work with the parsed map itself (as ControlFreak does).
  */
 export { MapError, mapFileFormat, mapSvgMarkup, readMapFile, readMapPlacement, type MapDrawing, type MapPlacement, type MapErrorCode, type MapFileFormat, type ReadMapOptions, } from "./read-map.js";
-export { mapToWgs84, projectForTest, projectionForEpsg, projectionForOcadGrid, projectionFromProj4, unproject, utmProjection, wgs84ToMap, type Ellipsoid, type LatLng, type MapGeoreference, type TransverseMercator, } from "./georeference.js";
+export { mapToWgs84, projectForTest, projectionForEpsg, projectionForOcadGrid, projectionFromProj4, projectionFromWkt, projectionToWkt, unproject, utmProjection, wgs84ToMap, type Ellipsoid, type LatLng, type MapGeoreference, type TransverseMercator, } from "./georeference.js";
 export { readOmapTemplates, type AffineMatrix, type MapTemplate, type MapTemplateKind, } from "./omap-templates.js";
 export { cmykToRgb } from "./ocad/colors.js";
 export { cropOcad, OcadCropError, type OcadRect } from "./ocad/crop.js";

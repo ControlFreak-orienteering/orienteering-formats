@@ -31,8 +31,10 @@ export type WritePurplePenOptions = {
     mapFileName?: string;
     /** The map's scale denominator, e.g. 10000. The set's positions are millimetres at it. */
     scale: number;
-    /** The print scale; otherwise the layout's, otherwise one that fits the courses on A4. */
+    /** The print scale; otherwise the layout's, otherwise one that fits the courses on `paper`. */
     printScale?: number;
+    /** The paper of Purple Pen's automatic print area; A4 when not given. */
+    paper?: "A4" | "Letter";
     layout?: PurplePenLayout;
     /** Written as a comment at the top, e.g. the program that wrote the file. */
     creator?: string;
@@ -61,7 +63,7 @@ export type PurplePenNote =
  | {
     kind: "team-courses-left-out";
 }
-/** No print scale was given or in the layout: this one fits the courses on A4. */
+/** No print scale was given or in the layout: this one fits the courses on the paper. */
  | {
     kind: "print-scale-chosen";
     scale: number;

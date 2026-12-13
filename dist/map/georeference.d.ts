@@ -96,6 +96,25 @@ export declare function projectionForOcadGrid(gridAndZone: number): TransverseMe
  */
 export declare function projectionFromProj4(spec: string): TransverseMercator | null;
 /**
+ * The projection from a `.prj` file: the grid in well-known text, as GIS programs save it
+ * beside a world file or a shapefile. Esri's form, OGC's and WKT 2 are read.
+ *
+ * Only metric transverse Mercator grids on WGS84 or a datum within a couple of metres of it
+ * are converted, as for the other sources; see the module comment.
+ *
+ * @param wkt - The file's text.
+ * @returns The projection, or `null` for one this module does not convert.
+ */
+export declare function projectionFromWkt(wkt: string): TransverseMercator | null;
+/**
+ * The grid as well-known text for a `.prj` file, in Esri's form, which GIS programs read
+ * and {@link projectionFromWkt} reads back.
+ *
+ * @param p - The grid.
+ * @param name - The grid's name in the file, e.g. "WGS_1984_UTM_Zone_18N".
+ */
+export declare function projectionToWkt(p: TransverseMercator, name: string): string;
+/**
  * The Gauss–Krüger series, forwards: latitude and longitude to the grid's
  * east and north. The series is cut after the fourth order, which stays
  * within a millimetre or so in a zone-wide belt: more than enough for a
