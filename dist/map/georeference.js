@@ -278,6 +278,78 @@ export function projectionFromProj4(spec) {
     }
     return null;
 }
+/** The names WKT gives transverse Mercator: OGC's, Esri's and WKT 2's. */
+const WKT_TM = /"(?:Transverse[_ ]Mercator|Gauss[_ ]Kruger)"/i;
+/**
+ * The projection from a `.prj` file: the grid in well-known text, as GIS programs save it
+ * beside a world file or a shapefile. Esri's form, OGC's and WKT 2 are read.
+ *
+ * Only metric transverse Mercator grids on WGS84 or a datum within a couple of metres of it
+ * are converted, as for the other sources; see the module comment.
+ *
+ * @param wkt - The file's text.
+ * @returns The projection, or `null` for one this module does not convert.
+ */
+export function projectionFromWkt(wkt) {
+    if (!/^\s*PROJ(?:CS|CRS|ECTEDCRS)\s*\[/i.test(wkt))
+        return null;
+    // A vertical system after the map grid ("COMPD_CS") never starts with PROJCS, so the
+    // whole text is about one grid.
+    const method = /(?:PROJECTION|METHOD)\s*\[\s*("[^"]*")/i.exec(wkt)?.[1];
+    if (!method || !WKT_TM.test(method))
+        return null;
+    const ellipsoid = /(?:SPHEROID|ELLIPSOID)\s*\[\s*"[^"]*"\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(wkt);
+    if (!ellipsoid)
+        return null;
+    const inverseFlattening = Number(ellipsoid[2]);
+    if (Number(ellipsoid[1]) !== GRS80.a || Math.abs(inverseFlattening - 298.2572) > 0.0001)
+        return null;
+    const shift = /TOWGS84\s*\[([^\]]*)\]/i.exec(wkt);
+    if (shift && shift[1].split(",").some((v) => Number(v) !== 0))
+        return null;
+    const meridian = /PRIMEM\s*\[\s*"[^"]*"\s*,\s*(-?[\d.]+)/i.exec(wkt);
+    if (meridian && Number(meridian[1]) !== 0)
+        return null;
+    // Every unit is either the metre or the degree: a grid in feet is left out.
+    const units = wkt.matchAll(/UNIT\s*\[\s*"[^"]*"\s*,\s*([\d.eE+-]+)/gi);
+    for (const unit of units) {
+        const size = Number(unit[1]);
+        if (size !== 1 && Math.abs(size - RAD) > 1e-9)
+            return null;
+    }
+    const parameters = new Map();
+    for (const m of wkt.matchAll(/PARAMETER\s*\[\s*"([^"]*)"\s*,\s*(-?[\d.]+(?:[eE][+-]?\d+)?)/gi)) {
+        parameters.set(m[1].toLowerCase().replaceAll(" ", "_"), Number(m[2]));
+    }
+    const value = (...names) => names.map((name) => parameters.get(name)).find((v) => v !== undefined);
+    const lon0 = value("central_meridian", "longitude_of_natural_origin");
+    const east = value("false_easting");
+    if (lon0 === undefined || east === undefined)
+        return null;
+    return tm(lon0, value("scale_factor", "scale_factor_at_natural_origin") ?? 1, east, {
+        falseNorthing: value("false_northing") ?? 0,
+        latitudeOfOrigin: value("latitude_of_origin", "latitude_of_natural_origin") ?? 0,
+        ellipsoid: Math.abs(inverseFlattening - 1 / WGS84.f) < 1e-7 ? WGS84 : GRS80,
+    });
+}
+/**
+ * The grid as well-known text for a `.prj` file, in Esri's form, which GIS programs read
+ * and {@link projectionFromWkt} reads back.
+ *
+ * @param p - The grid.
+ * @param name - The grid's name in the file, e.g. "WGS_1984_UTM_Zone_18N".
+ */
+export function projectionToWkt(p, name) {
+    const wgs84 = p.ellipsoid.f === WGS84.f;
+    const geographic = wgs84
+        ? 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]]'
+        : 'GEOGCS["GCS_ETRS_1989",DATUM["D_ETRS_1989",SPHEROID["GRS_1980",6378137.0,298.257222101]]';
+    return (`PROJCS["${name.replaceAll('"', "")}",${geographic},PRIMEM["Greenwich",0.0],` +
+        'UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],' +
+        `PARAMETER["False_Easting",${p.falseEasting}],PARAMETER["False_Northing",${p.falseNorthing}],` +
+        `PARAMETER["Central_Meridian",${p.centralMeridian}],PARAMETER["Scale_Factor",${p.scaleFactor}],` +
+        `PARAMETER["Latitude_Of_Origin",${p.latitudeOfOrigin}],UNIT["Meter",1.0]]`);
+}
 /**
  * The Gauss–Krüger series, forwards: latitude and longitude to the grid's
  * east and north. The series is cut after the fourth order, which stays

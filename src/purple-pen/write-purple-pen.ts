@@ -40,8 +40,10 @@ export type WritePurplePenOptions = {
   mapFileName?: string;
   /** The map's scale denominator, e.g. 10000. The set's positions are millimetres at it. */
   scale: number;
-  /** The print scale; otherwise the layout's, otherwise one that fits the courses on A4. */
+  /** The print scale; otherwise the layout's, otherwise one that fits the courses on `paper`. */
   printScale?: number;
+  /** The paper of Purple Pen's automatic print area; A4 when not given. */
+  paper?: "A4" | "Letter";
   layout?: PurplePenLayout;
   /** Written as a comment at the top, e.g. the program that wrote the file. */
   creator?: string;
@@ -59,15 +61,19 @@ export type PurplePenNote =
   | { kind: "taped-routes-left-out"; course: string }
   /** Relay teams' variations have no place in Purple Pen. */
   | { kind: "team-courses-left-out" }
-  /** No print scale was given or in the layout: this one fits the courses on A4. */
+  /** No print scale was given or in the layout: this one fits the courses on the paper. */
   | { kind: "print-scale-chosen"; scale: number }
   /** No descriptions position in the layout: they are placed right of the courses. */
   | { kind: "descriptions-placed" }
   /** Purple Pen has one descriptions block per course; the later ones are left out. */
   | { kind: "extra-descriptions-left-out" };
 
-/** A4 in hundredths of an inch, as Purple Pen gives the page. */
-const A4 = { width: 827, height: 1169 };
+/** The papers in hundredths of an inch, as Purple Pen gives the page, and in millimetres. */
+const PAPERS = {
+  A4: { width: 827, height: 1169, mm: { width: 210, height: 297 } },
+  Letter: { width: 850, height: 1100, mm: { width: 215.9, height: 279.4 } },
+};
+type Paper = (typeof PAPERS)[keyof typeof PAPERS];
 
 /** Common print scales, sprint to forest. */
 const PRINT_SCALES = [4000, 5000, 7500, 10000, 15000];
@@ -153,16 +159,16 @@ type Bounds = { left: number; right: number; top: number; bottom: number };
 
 /**
  * The largest common scale (at most the map's) at which the courses, with margins and the
- * descriptions beside them, fit on A4 either way; otherwise the map's scale.
+ * descriptions beside them, fit on the paper either way; otherwise the map's scale.
  */
-function fittingScale(bounds: Bounds, mapScale: number): number {
+function fittingScale(bounds: Bounds, mapScale: number, { mm }: Paper): number {
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
   const fits = (scale: number) => {
     // Millimetres on the map at its scale become this many on the page.
     const w = (width * mapScale) / scale + 2 * PAGE_MARGIN_MM + DESCRIPTION_WIDTH_MM;
     const h = (height * mapScale) / scale + 2 * PAGE_MARGIN_MM;
-    return (w <= 297 && h <= 210) || (w <= 210 && h <= 297);
+    return (w <= mm.height && h <= mm.width) || (w <= mm.width && h <= mm.height);
   };
   return PRINT_SCALES.find((s) => s <= mapScale && fits(s)) ?? mapScale;
 }
@@ -235,15 +241,16 @@ export function writePurplePen(
     bottom: Math.max(...usedPoints.map((c) => c.y)),
   };
   // The print scale: the given one, else the layout's, else the largest common scale at
-  // which the courses fit on A4 (Purple Pen's automatic print area is an A4 at the print
+  // which the courses fit on the paper (Purple Pen's automatic print area is one page at the print
   // scale, so the map's own scale often gives a sheet with mostly other things on it).
+  const paper = PAPERS[options.paper ?? "A4"];
   let printScale = options.printScale ?? layout.printScale;
   if (printScale === undefined) {
-    printScale = usedPoints.length > 0 ? fittingScale(bounds, options.scale) : options.scale;
+    printScale = usedPoints.length > 0 ? fittingScale(bounds, options.scale, paper) : options.scale;
     notes.push({ kind: "print-scale-chosen", scale: printScale });
   }
   // Purple Pen's rectangle has y upwards; "top" is the largest y. Without a print area in
-  // the layout it is Purple Pen's automatic one on A4, which Purple Pen works out when the
+  // the layout it is Purple Pen's automatic one, which Purple Pen works out when the
   // file is opened (the rectangle is there for older versions).
   const area = layout.printArea;
   const rect = (r: Bounds) =>
@@ -252,7 +259,7 @@ export function writePurplePen(
   const printArea = area
     ? `<print-area automatic="false" restrict-to-page-size="false" ${rect(area)} />`
     : usedPoints.length > 0
-      ? `<print-area automatic="true" restrict-to-page-size="true" ${rect(bounds)} page-width="${A4.width}" page-height="${A4.height}" page-margins="0" page-landscape="${landscape}" />`
+      ? `<print-area automatic="true" restrict-to-page-size="true" ${rect(bounds)} page-width="${paper.width}" page-height="${paper.height}" page-margins="0" page-landscape="${landscape}" />`
       : "";
 
   const idOf = new Map<string, number>();

@@ -27,6 +27,8 @@ export {
   projectionForEpsg,
   projectionForOcadGrid,
   projectionFromProj4,
+  projectionFromWkt,
+  projectionToWkt,
   unproject,
   utmProjection,
   wgs84ToMap,

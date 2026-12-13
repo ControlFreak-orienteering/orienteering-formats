@@ -5,6 +5,8 @@ import {
   projectionForEpsg,
   projectionForOcadGrid,
   projectionFromProj4,
+  projectionFromWkt,
+  projectionToWkt,
   unproject,
   utmProjection,
   wgs84ToMap,
@@ -356,5 +358,39 @@ describe("more grids used for orienteering maps", () => {
       32198, 22647,
     ])
       expect(projectionForEpsg(code), `EPSG:${code}`).toBeNull();
+  });
+});
+
+describe("a .prj file's grid", () => {
+  // As PROJ writes EPSG:25832 and EPSG:32618, in Esri's form and as WKT 2.
+  const UTM32_ESRI = 'PROJCS["ETRS_1989_UTM_Zone_32N",GEOGCS["GCS_ETRS_1989",DATUM["D_ETRS_1989",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",9.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'; // prettier-ignore
+  const UTM18_WKT2 = 'PROJCRS["WGS 84 / UTM zone 18N",BASEGEOGCRS["WGS 84",ENSEMBLE["World Geodetic System 1984 ensemble",MEMBER["World Geodetic System 1984 (Transit)"],MEMBER["World Geodetic System 1984 (G730)"],MEMBER["World Geodetic System 1984 (G873)"],MEMBER["World Geodetic System 1984 (G1150)"],MEMBER["World Geodetic System 1984 (G1674)"],MEMBER["World Geodetic System 1984 (G1762)"],MEMBER["World Geodetic System 1984 (G2139)"],MEMBER["World Geodetic System 1984 (G2296)"],ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]],ENSEMBLEACCURACY[2.0]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4326]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator",ID["EPSG",9807]],PARAMETER["Latitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8801]],PARAMETER["Longitude of natural origin",-75,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]],PARAMETER["Scale factor at natural origin",0.9996,SCALEUNIT["unity",1],ID["EPSG",8805]],PARAMETER["False easting",500000,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",0,LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]],USAGE[SCOPE["Navigation and medium accuracy spatial referencing."],AREA["Between 78°W and 72°W, northern hemisphere between equator and 84°N, onshore and offshore. Bahamas. Canada - Nunavut; Ontario; Quebec. Colombia. Cuba. Ecuador. Greenland. Haiti. Jamaica. Panama. Turks and Caicos Islands. United States (USA). Venezuela."],BBOX[0,-78,84,-72]],ID["EPSG",32618]]'; // prettier-ignore
+  const RT90 = 'PROJCS["RT90_25_gon_V",GEOGCS["GCS_RT_1990",DATUM["D_RT_1990",SPHEROID["Bessel_1841",6377397.155,299.1528128]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",1500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",15.8082777777778],PARAMETER["Scale_Factor",1.0],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'; // prettier-ignore
+  const NEW_YORK_FEET = 'PROJCS["NAD_1983_StatePlane_New_York_Long_Island_FIPS_3104_Feet",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic"],PARAMETER["False_Easting",984250.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-74.0],PARAMETER["Standard_Parallel_1",41.0333333333333],PARAMETER["Standard_Parallel_2",40.6666666666667],PARAMETER["Latitude_Of_Origin",40.1666666666667],UNIT["US survey foot",0.304800609601219]]'; // prettier-ignore
+
+  it("is read in Esri's form and as WKT 2", () => {
+    expect(projectionFromWkt(UTM32_ESRI)).toMatchObject({
+      centralMeridian: 9,
+      scaleFactor: 0.9996,
+      falseEasting: 500000,
+      falseNorthing: 0,
+    });
+    expect(projectionFromWkt(UTM18_WKT2)).toEqual(projectionForEpsg(32618));
+  });
+
+  it("is null for another datum, another projection, feet and other text", () => {
+    expect(projectionFromWkt(RT90)).toBeNull();
+    expect(projectionFromWkt(NEW_YORK_FEET)).toBeNull();
+    expect(projectionFromWkt(UTM32_ESRI.replace('UNIT["Meter",1.0]', 'UNIT["Foot",0.3048]'))).toBeNull();
+    expect(projectionFromWkt(UTM32_ESRI.replace('PRIMEM["Greenwich",0.0]', 'PRIMEM["Paris",2.337]'))).toBeNull();
+    expect(projectionFromWkt("EPSG:25832")).toBeNull();
+    expect(projectionFromWkt("")).toBeNull();
+  });
+
+  it("is read back as it was written", () => {
+    for (const code of [3006, 3067, 32618, 32733, 32188, 2157]) {
+      const grid = projectionForEpsg(code)!;
+      expect(projectionFromWkt(projectionToWkt(grid, "Grid"))).toEqual(grid);
+    }
   });
 });
