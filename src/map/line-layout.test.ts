@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   layDashes,
+  layDecreasing,
   laySymbols,
   measure,
   placeAt,
@@ -123,6 +124,23 @@ describe("laySymbols", () => {
   });
 });
 
+describe("laySymbols with each part's own end symbols", () => {
+  const own = (points: Parameters<typeof track>[0]) =>
+    laySymbols(track(points), 100, 0, 0, false, 0, undefined, 0.5, true);
+
+  it("puts two symbols on a mark, the second a hair past it", () => {
+    const at = own([[0, 0], [200, 0, "corner"], [400, 0]]); // prettier-ignore
+    expect(at).toHaveLength(6);
+    expect(at.slice(0, 3)).toEqual([0, 100, 200]);
+    expect(at[3]).toBeGreaterThan(200);
+    expect(at[3]).toBeCloseTo(200, 3);
+  });
+
+  it("gives a part too short for two only one, on its first point", () => {
+    expect(own([[0, 0], [40, 0]])).toEqual([0]);
+  });
+});
+
 // Lengths and gap positions measured on maps exported from OCAD (form lines,
 // 2 mm dashes and 0.2 mm gaps, in hundredths of a millimetre).
 describe("laySymbols with a later rounding up", () => {
@@ -186,5 +204,81 @@ describe("layDashes with OCAD's rule for short lines", () => {
       expect(Math.abs(at[i]! - ref)).toBeLessThan(6),
     );
     expect(at).toHaveLength(3);
+  });
+});
+
+// Measured on a line of 32 mm exported from OCAD: main length 1 mm, end length 0.5 mm,
+// last symbol 40 %.
+describe("layDecreasing", () => {
+  it("lays 45 symbols, closer and smaller towards the end", () => {
+    const at = layDecreasing(0, 3200, 100, 50, false, 0.4);
+    expect(at).toHaveLength(45);
+    expect(at[0]!.at).toBeCloseTo(50, 6);
+    expect(at[44]!.at).toBeCloseTo(3150, 6);
+    expect(at[0]!.scale).toBe(1);
+    expect(at[44]!.scale).toBeCloseTo(0.4, 6);
+    expect(at[1]!.at - at[0]!.at).toBeGreaterThan(95);
+    expect(at[44]!.at - at[43]!.at).toBeLessThan(45);
+  });
+
+  it("lays as many with the largest in the middle when both ends are small", () => {
+    const at = layDecreasing(0, 3200, 100, 50, true, 0.4);
+    expect(at).toHaveLength(45);
+    expect(at[0]!.scale).toBeCloseTo(0.4, 6);
+    expect(at[22]!.scale).toBe(1);
+    expect(at[44]!.scale).toBeCloseTo(0.4, 6);
+    expect(at[44]!.at).toBeCloseTo(3150, 6);
+  });
+
+  it("has nothing to lay without room or spacing", () => {
+    expect(layDecreasing(0, 80, 100, 50, false, 0.4)).toEqual([]);
+    expect(layDecreasing(0, 3200, 0, 50, false, 0.4)).toEqual([]);
+  });
+});
+
+// Measured on lines exported from OCAD: dashes of 2 mm, gaps of 0.25 mm, no end length.
+describe("layDashes with ends without a dash", () => {
+  const pattern = (count: number) => ({
+    unit: { dashes: [200], gaps: [] },
+    gap: 25,
+    end: { dashes: [0], gaps: [] },
+    minGaps: { count, from: 131.5 },
+  });
+  const runs = (length: number, count = 1) =>
+    layDashes(track([[0, 0], [length, 0]]), pattern(count)).runs; // prettier-ignore
+
+  it("starts and ends the line with a gap", () => {
+    const long = runs(3200);
+    expect(long).toHaveLength(14);
+    expect(long[0]![0]).toBeCloseTo(25, 6);
+    expect(long[13]![1]).toBeCloseTo(3175, 6);
+    expect(runs(300)).toEqual([[25, 275]]);
+    expect(runs(450)).toHaveLength(2);
+  });
+
+  it("gives the shortest lines only the gaps the symbol asks for", () => {
+    expect(runs(60, 0)).toEqual([[0, 60]]);
+    expect(runs(60, 1)).toEqual([[25, 60]]);
+    expect(runs(60, 2)).toEqual([[25, 35]]);
+    expect(runs(200, 0)).toEqual([[25, 175]]);
+  });
+});
+
+describe("layDashes with a gap inside the dash", () => {
+  const pattern = {
+    unit: { dashes: [100, 100], gaps: [25] },
+    gap: 80,
+    end: { dashes: [225], gaps: [] },
+    minGaps: { count: 1, from: 131.5 },
+  };
+  const runs = (length: number) =>
+    layDashes(track([[0, 0], [length, 0]]), pattern).runs; // prettier-ignore
+
+  it("keeps two ends and the gap between them on a short line", () => {
+    expect(runs(200)).toEqual([[0, 60], [140, 200]]); // prettier-ignore
+  });
+
+  it("draws nothing of a line shorter than the gap", () => {
+    expect(runs(60)).toEqual([]);
   });
 });

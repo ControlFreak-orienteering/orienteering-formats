@@ -89,7 +89,7 @@ export function parseOcadFile(buffer: ArrayBuffer): ParsedOcadMap {
   const objects = readObjectIndex(reader, header.objectIndexBlockPos)
     .map((entry) => {
       try {
-        return readObject(reader, header.version, entry.pos);
+        return readObject(reader, header.version, entry.pos, entry.status);
       } catch (e) {
         warnings.push(
           `Failed to read object at ${entry.pos}: ${(e as Error).message}`,

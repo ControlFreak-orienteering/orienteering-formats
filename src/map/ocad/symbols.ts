@@ -4,6 +4,7 @@ import type {
   AreaSymbol,
   LineSymbol,
   OcadSymbol,
+  PointSymbolElement,
   PointSymbol,
   TextSymbol,
 } from "./types.js";
@@ -179,8 +180,9 @@ function readLineSymbol(
   const dblDashGap = reader.smallInt();
   reader.skip(6); // version-specific tail (background color / reserved words)
 
-  reader.word(); // decrease-towards-end mode
-  reader.skip(4); // decrease parameters
+  const decreaseMode = reader.word();
+  const decreaseLast = reader.smallInt();
+  reader.skip(2); // reserved
 
   const frColor = reader.smallInt();
   const frWidth = reader.smallInt();
@@ -190,17 +192,21 @@ function readLineSymbol(
   const cornerDataSize = reader.word();
   const startDataSize = reader.word();
   const endDataSize = reader.word();
-  reader.byte(); // use-symbol flags
+  // Which of the symbols below are switched on: 1 the end, 2 the start, 4 the corner
+  // and 8 the secondary symbol. One that is switched off keeps its drawing in the file.
+  const useFlags = reader.byte();
   reader.byte(); // reserved
 
   // The decorations along the line (a cliff's tags, a fence's ticks, a
   // power line's pylons). Unknown primitives in them are not reported, as
   // elsewhere in line symbols.
   const primary = readSymbolElements(reader, primDataSize);
-  const secondary = readSymbolElements(reader, secDataSize);
-  const corner = readSymbolElements(reader, cornerDataSize);
-  const start = readSymbolElements(reader, startDataSize);
-  const end = readSymbolElements(reader, endDataSize);
+  const used = (elements: PointSymbolElement[], flag: number) =>
+    useFlags & flag ? elements : [];
+  const secondary = used(readSymbolElements(reader, secDataSize), 8);
+  const corner = used(readSymbolElements(reader, cornerDataSize), 4);
+  const start = used(readSymbolElements(reader, startDataSize), 2);
+  const end = used(readSymbolElements(reader, endDataSize), 1);
   const decorations =
     primary.length ||
     secondary.length ||
@@ -215,6 +221,11 @@ function readLineSymbol(
           corner,
           start,
           end,
+          ...((decreaseMode === 1 || decreaseMode === 2) &&
+          decreaseLast > 0 &&
+          decreaseLast < 100
+            ? { decrease: { mode: decreaseMode as 1 | 2, last: decreaseLast } }
+            : {}),
         }
       : undefined;
 
@@ -276,10 +287,11 @@ function readAreaSymbol(
   let structureCellWidth: number;
   let structureCellHeight: number;
   let structureAngleDeg: number;
+  let structureDrawMode = 0;
 
   if (version >= 12) {
     structureMode = reader.byte();
-    reader.byte(); // structure draw mode
+    structureDrawMode = reader.byte();
     structureCellWidth = reader.smallInt();
     structureCellHeight = reader.smallInt();
     structureAngleDeg = reader.smallInt() / 10;
@@ -318,6 +330,9 @@ function readAreaSymbol(
             cellWidth: structureCellWidth,
             cellHeight: structureCellHeight,
             angleDeg: structureAngleDeg,
+            ...(structureDrawMode >= 1 && structureDrawMode <= 3
+              ? { drawMode: structureDrawMode }
+              : {}),
           },
         }
       : {}),
@@ -334,10 +349,11 @@ function readTextSymbol(
   const weight = reader.smallInt();
   const italic = reader.byte() !== 0;
   reader.byte(); // reserved
-  reader.smallInt(); // character spacing
-  reader.smallInt(); // word spacing
+  const characterSpacing = reader.smallInt();
+  const wordSpacing = reader.smallInt();
   const alignment = reader.smallInt();
-  // Remaining fields (line/paragraph spacing, tabs, underline, framing) are
+  const lineSpacing = reader.smallInt();
+  // Remaining fields (paragraph spacing, tabs, underline, framing) are
   // not needed to place course controls and are left unread; nothing after
   // this symbol depends on this record's exact length (see readSymbol).
 
@@ -355,5 +371,13 @@ function readTextSymbol(
         : (alignment & 0x03) === 2
           ? "right"
           : "left",
+    ...(alignment & 0x08
+      ? { alignmentVertical: "top" as const }
+      : alignment & 0x04
+        ? { alignmentVertical: "middle" as const }
+        : {}),
+    ...(lineSpacing > 0 && lineSpacing !== 120 ? { lineSpacing } : {}),
+    ...(characterSpacing !== 0 ? { characterSpacing } : {}),
+    ...(wordSpacing > 0 && wordSpacing !== 100 ? { wordSpacing } : {}),
   };
 }

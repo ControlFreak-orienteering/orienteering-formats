@@ -42,6 +42,11 @@ export interface Track {
   /** The marks on the first and the last point. */
   startMark?: Mark | undefined;
   endMark?: Mark | undefined;
+  /**
+   * How far from the start each of the measured points lies, by its index. A curve's
+   * control points have the distance of the point the curve starts at.
+   */
+  pointAt: number[];
 }
 
 /** A place on a line: the point, and the line's direction there (radians, in the map's axes). */
@@ -96,6 +101,7 @@ export function measure(
     marks: [],
     startMark: marks[0],
     endMark: marks[points.length - 1],
+    pointAt: points.map(() => 0),
   };
   let i = 0;
   while (i < points.length - 1) {
@@ -123,7 +129,9 @@ export function measure(
       });
       track.length += length;
     }
+    for (let k = i + 1; k < i + step; k++) track.pointAt[k] = track.pointAt[i]!;
     i += step;
+    track.pointAt[i] = track.length;
     const mark = marks[i];
     if (mark && i < points.length - 1 && track.length > 0)
       track.marks.push({ at: track.length, mark });
@@ -226,7 +234,10 @@ export interface DashPattern {
   unit: DashUnit;
   /** Between the units. */
   gap: number;
-  /** The unit at the line's ends and on both sides of a corner, when it is not `unit`. */
+  /**
+   * The unit at the line's ends and on both sides of a corner, when it is not `unit`.
+   * A single dash of length 0 makes the line start and end with a gap.
+   */
   end?: DashUnit;
   /** The units at the line's own first and last end, when they are not `end`. */
   lineStart?: DashUnit;
@@ -339,8 +350,24 @@ export function layDashes(
     const dashes = sum(first.dashes) + sum(last.dashes);
     return [{ start, length, startHalf, stopHalf, dashes, fit, units: fit(1) }];
   });
+  // Ends without a dash give every part its gaps already. The shortest lines have only
+  // as many of the two as the symbol asks for: none, the one at the start, or both.
+  const gapEnds = sum(end.dashes) <= 0;
+  if (gapEnds && pattern.minGaps && track.length < pattern.minGaps.from) {
+    const { count } = pattern.minGaps;
+    for (const part of parts)
+      if (count <= 0) part.units = [{ dashes: [part.length], gaps: [] }];
+      else if (count === 1 && part.length > gap)
+        part.units = [end, { dashes: [part.length - gap], gaps: [] }];
+  }
+  // A unit of several dashes: a line with one part has its two ends with a gap
+  // between, however short they get, and nothing at all when the gap does not fit.
+  if (pattern.minGaps && pattern.minGaps.count >= 1 && !canCentre && gap > 0 && parts.length === 1) {
+    const part = parts[0]!;
+    if (part.units.length === 1) part.units = part.length > gap ? part.fit(2) : [];
+  }
   // Units of several dashes have gaps of their own, also when one stands alone.
-  if (pattern.minGaps !== undefined && canCentre && gap > 0) {
+  if (pattern.minGaps !== undefined && canCentre && gap > 0 && !gapEnds) {
     for (const part of parts)
       if (part.units.length === 1 && part.length - gap >= part.dashes / 2)
         part.units = part.fit(2);
@@ -445,6 +472,8 @@ function fitUnits(
 
   // Or just one unit: the longer of the two ends' on its own.
   const alone = sum(first.dashes) >= sum(last.dashes) ? first : last;
+  // Ends without a dash, and no room for a dash between their gaps.
+  if (!(sum(alone.dashes) > 0) && !(best < Infinity)) return [];
   const aloneStretch = (length - sum(alone.gaps)) / sum(alone.dashes);
   const aloneOff =
     aloneStretch > 0 ? Math.abs(Math.log(aloneStretch)) : Infinity;
@@ -489,6 +518,10 @@ export function runPath(track: Track, [from, to]: [number, number]): PathPoint[]
  * places are the groups' middles, and `spacing` and `end` are counted from their edges.
  * @param roundUp - How much of a spacing must be left over for one more symbol.
  * @param always - Put one symbol in the middle of a part too short for the pattern.
+ * @param ownEnds - OCAD's way with `end` 0: each part has its own symbols on both its
+ * ends, so two stand on a mark, each turned as its own part runs; and a part too short
+ * for two has one, on its first point. The second of two on a mark is given a hair
+ * further on, so that `placeAt` finds the direction after the mark.
  */
 export function laySymbols(
   track: Track,
@@ -499,8 +532,10 @@ export function laySymbols(
   from = 0,
   to = track.length,
   roundUp = 0.5,
+  ownEnds = false,
 ): number[] {
   const out: number[] = [];
+  const own = ownEnds && end <= 0 && spread <= 0;
   const stops = [
     from,
     ...track.marks.map((m) => m.at).filter((m) => m > from && m < to),
@@ -518,6 +553,10 @@ export function laySymbols(
       continue;
     }
     let n = Math.floor(free / (spacing + spread) + 1 - roundUp);
+    if (own && n < 1) {
+      out.push(out[out.length - 1] === start ? start + AFTER_MARK : start);
+      continue;
+    }
     if (end <= 0) n = Math.max(1, n);
     n = Math.min(n, MAX_UNITS);
     const scale = (length - (n + 1) * spread) / (n * spacing + 2 * end);
@@ -530,7 +569,10 @@ export function laySymbols(
       const at = start + end * scale + spread / 2 + k * step;
       // With no end length, one part's last symbol is the next one's first.
       const last = out[out.length - 1];
-      if (last !== undefined && at - last < 1e-6) continue;
+      if (last !== undefined && at - last < 1e-6) {
+        if (own) out.push(at + AFTER_MARK);
+        continue;
+      }
       if (track.closed && end <= 0 && spread <= 0 && at >= track.length - 1e-6)
         continue;
       out.push(at);
@@ -538,6 +580,54 @@ export function laySymbols(
   }
   return out;
 }
+
+/**
+ * The places and sizes of symbols that get smaller and closer together along a line,
+ * as OCAD lays them: the size falls evenly from symbol to symbol, the room between two
+ * follows it, and the number is the one that needs the least stretching to fill the
+ * line. The line's marked points are not counted with.
+ *
+ * @param from - Where the line starts to carry symbols, as a distance along it.
+ * @param to - Where it stops.
+ * @param spacing - Between two symbols of full size.
+ * @param end - From `from` and `to` to the nearest symbol; it does not shrink.
+ * @param both - Smallest at both ends and full size in the middle, instead of full
+ * size at the start and smallest at the end.
+ * @param last - The smallest size, as a share of the full one (0–1).
+ */
+export function layDecreasing(
+  from: number,
+  to: number,
+  spacing: number,
+  end: number,
+  both: boolean,
+  last: number,
+): { at: number; scale: number }[] {
+  const free = to - from - 2 * end;
+  if (!(spacing > 0) || !(free > 0)) return [];
+  // The size of symbol `i` of `n + 1`.
+  const size = (i: number, n: number) =>
+    1 - (1 - last) * (both ? Math.abs(i - n / 2) / (n / 2) : i / n);
+  // The room after symbol `i` follows the two sizes around it.
+  const rooms = (n: number) =>
+    Array.from({ length: n }, (_, i) => (size(i, n) + size(i + 1, n)) / 2);
+  const total = (n: number) => rooms(n).reduce((a, b) => a + b, 0) * spacing;
+  let n = Math.max(1, Math.round(free / (spacing * ((1 + last) / 2))));
+  for (const other of [n - 1, n + 1])
+    if (other >= 1 && Math.abs(total(other) - free) < Math.abs(total(n) - free)) n = other;
+  const stretch = free / total(n);
+  const out = [{ at: from + end, scale: size(0, n) }];
+  rooms(n).forEach((room, i) =>
+    out.push({
+      at: out[i]!.at + room * spacing * stretch,
+      scale: size(i + 1, n),
+    }),
+  );
+  return out;
+}
+
+/** How far past a mark the second of two symbols on it is put, see `laySymbols`. */
+const AFTER_MARK = 1e-4;
 
 /** The places of `count` symbols standing `distance` apart, centred on each of `centres`. */
 export function grouped(

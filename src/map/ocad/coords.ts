@@ -22,6 +22,9 @@ export function readOcadPoint(reader: BinaryReader): OcadPoint {
     bezierSecond: (xFlags & 0x02) !== 0,
     corner: (yFlags & 0x01) !== 0,
     ...(yFlags & 0x08 ? { dash: true } : {}),
+    ...(xFlags & 0x08 ? { gap: true } : {}),
+    ...(xFlags & 0x04 ? { noLeft: true } : {}),
+    ...(yFlags & 0x04 ? { noRight: true } : {}),
     holeStart: (yFlags & 0x02) !== 0,
   };
 }

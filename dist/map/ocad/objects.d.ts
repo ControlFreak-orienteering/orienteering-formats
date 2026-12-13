@@ -19,5 +19,5 @@ export declare function readObjectIndex(reader: BinaryReader, firstBlockPos: num
  * to previously reserved fields), while OCAD 12/2018 reordered it and
  * added the object/database strings.
  */
-export declare function readObject(reader: BinaryReader, version: number, filePos: number): MapObject | null;
+export declare function readObject(reader: BinaryReader, version: number, filePos: number, status?: number): MapObject | null;
 export {};

@@ -15,6 +15,15 @@ export interface OcadPoint {
   bezierSecond: boolean;
   /** True if a dash must be centred on this vertex (lines). Absent = false. */
   dash?: boolean;
+  /**
+   * From this vertex to the next the line itself is not drawn: a line's main line and a
+   * double line's fill, or that edge of an area's border. Absent = false.
+   */
+  gap?: boolean;
+  /** From this vertex to the next a double line's left side line is not drawn. Absent = false. */
+  noLeft?: boolean;
+  /** The same for the right side line. */
+  noRight?: boolean;
   /** True if this vertex starts a new hole/sub-path (area objects) or is a corner (lines). */
   corner: boolean;
   /** True if this vertex is the first point of a hole in an area object. */
@@ -132,6 +141,12 @@ export interface LineDecorations {
   start: PointSymbolElement[];
   /** At the line's last point. */
   end: PointSymbolElement[];
+  /**
+   * The primary symbols get smaller and closer together along the line: towards its
+   * end (`mode` 1) or towards both its ends (`mode` 2), down to `last` percent of
+   * their size. Absent when they are all alike.
+   */
+  decrease?: { mode: 1 | 2; last: number };
 }
 
 /** An area symbol, e.g. a lake or a forest area. */
@@ -157,6 +172,13 @@ export interface AreaSymbol extends SymbolBase {
     cellWidth: number;
     cellHeight: number;
     angleDeg: number;
+    /**
+     * What happens to the icons' elements (each dot, line or outline by itself) at the
+     * area's edge. Absent or 0 = they are cut off there; 1 = only those wholly inside
+     * are drawn; 2 = those whose middle is inside; 3 = those with any part inside.
+     * With 1–3 an element is drawn whole.
+     */
+    drawMode?: number;
   };
 }
 
@@ -169,6 +191,17 @@ export interface TextSymbol extends SymbolBase {
   bold: boolean;
   italic: boolean;
   alignmentHorizontal: "left" | "center" | "right";
+  /**
+   * What of the first line stands on the object's point: its baseline (`bottom`), the
+   * middle of its capital letters or their top. Absent = `bottom`.
+   */
+  alignmentVertical?: "bottom" | "middle" | "top";
+  /** From one line's baseline to the next, in percent of the font size. Absent = 120. */
+  lineSpacing?: number;
+  /** Extra room after each character, in percent of a space's width. Absent = 0. */
+  characterSpacing?: number;
+  /** The width of the room between words, in percent of a space's width. Absent = 100. */
+  wordSpacing?: number;
 }
 
 /** A symbol of a type that is not drawn. */
@@ -192,6 +225,8 @@ export interface MapObject {
   color: number;
   coordinates: OcadPoint[];
   text: string;
+  /** Hidden in the file (the mapper's "hide" on this object): not drawn. Absent = false. */
+  hidden?: boolean;
 }
 
 /** The map's scale and georeference, as the OCAD file states them. */

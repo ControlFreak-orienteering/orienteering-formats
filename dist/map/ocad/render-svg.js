@@ -1,4 +1,4 @@
-import { grouped, layDashes, laySymbols, measure, placeAt, pointedEnd, runPath, shiftPath, slice, svgPath, } from "../line-layout.js";
+import { grouped, layDashes, layDecreasing, laySymbols, measure, placeAt, pointedEnd, runPath, shiftPath, slice, svgPath, } from "../line-layout.js";
 /** OCAD stores font size in tenths of a point; convert to 1/100 mm (the map's own coordinate unit). */
 const POINT_TENTHS_TO_HUNDREDTHS_MM = 3.52778;
 function colorOrder(map, colorNumber) {
@@ -21,7 +21,7 @@ function push(ops, map, colorNumber, markup) {
  */
 export function renderMapSvg(map, options = {}) {
     const exportHidden = options.exportHidden ?? false;
-    const defs = collectPatternDefs(map);
+    const patterns = new PatternDefs(map);
     // Colors are defined top-layer-first in an .ocd file (color order 0 is
     // the frontmost/last-printed color, not the bottommost — the reverse of
     // what the name "first" might suggest), and every shape is printed
@@ -40,14 +40,14 @@ export function renderMapSvg(map, options = {}) {
     const ops = [];
     for (const obj of map.objects) {
         const symbol = map.symbolsByNumber.get(obj.symNum);
-        if (!symbol || (!exportHidden && symbol.hidden))
+        if (!symbol || (!exportHidden && (symbol.hidden || obj.hidden)))
             continue;
         try {
             if (symbol.kind === "line" && obj.kind === "line") {
                 renderLineObject(obj, symbol, map, ops);
             }
             else if (symbol.kind === "area" && obj.kind === "area") {
-                renderAreaObject(obj, symbol, map, ops);
+                renderAreaObject(obj, symbol, map, ops, patterns);
             }
             else if (symbol.kind === "point" && obj.kind === "point") {
                 renderPointObject(obj, symbol, map, ops);
@@ -72,6 +72,7 @@ export function renderMapSvg(map, options = {}) {
     // piece exceeds the engine's argument limit on large maps (hundreds of
     // thousands of pieces) and throws a RangeError.
     const body = ops.map((op) => op.markup).join("\n");
+    const defs = patterns.markup();
     const innerMarkup = defs ? `${defs}\n${body}` : body;
     const { minX, minY, maxX, maxY } = map.bounds;
     const width = Math.max(1, maxX - minX);
@@ -83,36 +84,49 @@ function colorRgb(map, colorNumber) {
     return map.colorsByNumber.get(colorNumber)?.rgb ?? "rgb(0,0,0)";
 }
 /**
- * Builds the `<defs>` block of `<pattern>` fills used for hatched and
- * "structure" (repeating-icon, e.g. dot or rock patterns) area symbols.
- * One symbol can need up to two hatch patterns (cross-hatch mode) plus a
- * structure pattern; every used area symbol is scanned once regardless of
- * how many objects use it, since a pattern definition doesn't depend on
- * the individual object it's later applied to.
+ * The `<pattern>` fills of hatched and "structure" (repeating-icon, e.g. dot or rock
+ * patterns) area symbols, made as objects need them: an object's own angle turns its
+ * symbol's patterns, so one symbol can need several of each.
  */
-function collectPatternDefs(map) {
-    const pieces = [];
-    for (const symbol of map.symbols) {
-        if (symbol.kind !== "area")
-            continue;
-        if (symbol.hatchMode) {
-            const hatchColor = colorRgb(map, symbol.hatchColor);
-            pieces.push(hatchPatternDef(`hatch-${symbol.symNum}-1`, hatchColor, symbol.hatchLineWidth, symbol.hatchDistance, symbol.hatchAngle1Deg));
-            if (symbol.hatchMode === 2) {
-                pieces.push(hatchPatternDef(`hatch-${symbol.symNum}-2`, hatchColor, symbol.hatchLineWidth, symbol.hatchDistance, symbol.hatchAngle2Deg));
-            }
-        }
-        if (symbol.structure) {
-            pieces.push(structurePatternDef(`struct-${symbol.symNum}`, symbol, map));
-        }
+class PatternDefs {
+    map;
+    defs = new Map();
+    constructor(map) {
+        this.map = map;
     }
-    return pieces.length ? `<defs>${pieces.join("")}</defs>` : "";
+    /** The id of the pattern for one of the symbol's hatch directions (1 or 2), turned `objectAngle` degrees. */
+    hatch(symbol, which, objectAngle) {
+        const id = `hatch-${symbol.symNum}-${which}${angleSuffix(objectAngle)}`;
+        if (!this.defs.has(id)) {
+            this.defs.set(id, hatchPatternDef(id, colorRgb(this.map, symbol.hatchColor), symbol.hatchLineWidth, symbol.hatchDistance, (which === 1 ? symbol.hatchAngle1Deg : symbol.hatchAngle2Deg) + objectAngle));
+        }
+        return id;
+    }
+    /** The id of the symbol's structure pattern, turned `objectAngle` degrees. */
+    structure(symbol, objectAngle) {
+        const id = `struct-${symbol.symNum}${angleSuffix(objectAngle)}`;
+        if (!this.defs.has(id))
+            this.defs.set(id, structurePatternDef(id, symbol, this.map, objectAngle));
+        return id;
+    }
+    /** The `<defs>` block, or nothing when no pattern was needed. */
+    markup() {
+        return this.defs.size ? `<defs>${[...this.defs.values()].join("")}</defs>` : "";
+    }
 }
+/** The part of a pattern's id that says how far its object turned it; none for an unturned one. */
+const angleSuffix = (angle) => {
+    const tenths = Math.round((((angle % 360) + 360) % 360) * 10);
+    return tenths ? `-r${tenths}` : "";
+};
 /**
  * A tile of parallel lines: a thin rect (height = line width) repeated
  * every `distance` units, then rotated to the hatch angle. The tile width
  * is arbitrary (any positive value tiles seamlessly along the line
  * direction, since the rect spans the tile's full width).
+ *
+ * The lines are centred on the grid through the map's origin, as OCAD draws
+ * them, so the one on the tile's edge is drawn as two halves.
  *
  * `rotate(-angleDeg)`, not `+angleDeg`: SVG's own `rotate()` turns a
  * positive angle clockwise on screen (its Y axis points down), while
@@ -124,55 +138,242 @@ function collectPatternDefs(map) {
 function hatchPatternDef(id, color, lineWidth, distance, angleDeg) {
     const width = 40;
     const height = Math.max(1, distance);
-    const thickness = Math.max(0.1, lineWidth);
-    return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${width}" height="${height}" patternTransform="rotate(${-angleDeg})"><rect x="0" y="0" width="${width}" height="${thickness}" fill="${color}" /></pattern>`;
+    const thickness = Math.min(height, Math.max(0.1, lineWidth));
+    const half = thickness / 2;
+    return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${width}" height="${height}" patternTransform="rotate(${-angleDeg})"><rect x="0" y="0" width="${width}" height="${half}" fill="${color}" /><rect x="0" y="${height - half}" width="${width}" height="${half}" fill="${color}" /></pattern>`;
 }
+/** How far from its own origin an element reaches. */
+function elementReach(el) {
+    const edge = el.type === "line" ? el.lineWidth / 2 : el.type === "area" ? 0 : el.diameter / 2 + el.lineWidth / 2;
+    return Math.max(0, ...el.points.map((p) => Math.hypot(p.x, p.y))) + edge;
+}
+/** No pattern needs more of its neighbours than this many cells away. */
+const MAX_STRUCTURE_NEIGHBOURS = 4;
 /**
  * A tile of the symbol's own point-graphic elements (`symbol.elements`),
- * repeated on a grid. Mode 1 is a plain grid (one icon per cell); mode 2
- * is a staggered/brick grid, built as a double-height tile holding one
- * full row plus a second row offset by half a cell — split across the
- * tile's left and right edges so it still repeats seamlessly.
+ * repeated on a grid through the map's origin: the icon stands on every grid
+ * point. Mode 1 is a plain grid; in mode 2 every other row is moved half a
+ * cell sideways, so the tile is two rows high.
+ *
+ * The symbol's angle turns the grid, and the object's angle turns grid and icons alike.
+ * An icon may reach outside its own cell, so each tile also draws the parts
+ * of its neighbours' icons that reach into it.
  */
-function structurePatternDef(id, symbol, map) {
+function structurePatternDef(id, symbol, map, objectAngle = 0) {
     const s = symbol.structure;
     const w = Math.max(1, s.cellWidth);
     const ch = Math.max(1, s.cellHeight);
-    const height = s.mode === 2 ? ch * 2 : ch;
-    const anchors = s.mode === 2
-        ? [
-            [w / 2, ch / 2],
-            [0, ch * 1.5],
-            [w, ch * 1.5],
-        ]
-        : [[w / 2, ch / 2]];
-    const pieces = anchors.flatMap(([anchorX, anchorY]) => symbol.elements.map((el) => renderElement(el, (p) => ({ ...p, x: p.x + anchorX, y: p.y - anchorY }), map)));
-    return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${height}" patternTransform="rotate(${-s.angleDeg})">${pieces.join("")}</pattern>`;
+    const rows = s.mode === 2 ? 2 : 1;
+    const height = ch * rows;
+    const reach = Math.max(0, ...symbol.elements.map(elementReach));
+    const nx = Math.min(MAX_STRUCTURE_NEIGHBOURS, Math.ceil(reach / w));
+    const ny = Math.min(MAX_STRUCTURE_NEIGHBOURS, Math.ceil(reach / ch));
+    // The symbol's angle turns the grid but not the icons on it, so they are turned back.
+    const turn = (s.angleDeg * Math.PI) / 180;
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    const pieces = [];
+    for (let j = -ny; j <= rows + ny; j++) {
+        // Rows are counted downwards on the screen; every other one is moved in mode 2.
+        const shift = s.mode === 2 && j % 2 !== 0 ? w / 2 : 0;
+        for (let i = -nx - 1; i <= 1 + nx; i++) {
+            const anchorX = i * w + shift;
+            const anchorY = j * ch;
+            if (anchorX < -reach || anchorX > w + reach)
+                continue;
+            for (const el of symbol.elements)
+                pieces.push(renderElement(el, (p) => ({
+                    ...p,
+                    x: p.x * cos + p.y * sin + anchorX,
+                    y: -p.x * sin + p.y * cos - anchorY,
+                }), map));
+        }
+    }
+    return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${height}" patternTransform="rotate(${-(s.angleDeg + objectAngle)})">${pieces.join("")}</pattern>`;
+}
+/** More whole icons than this in one area are drawn as a cut-off pattern instead. */
+const MAX_WHOLE_ICONS = 40000;
+/** Whether a point lies inside the rings, counting a ring inside a ring as a hole. */
+function insideRings(rings, x, y) {
+    let inside = false;
+    for (const { points } of rings)
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+            const a = points[i];
+            const b = points[j];
+            if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x)
+                inside = !inside;
+        }
+    return inside;
+}
+/** Points on an element's outline, about its icon's own origin, to test where it lies. */
+function elementSamples(el) {
+    if (el.type === "line" || el.type === "area")
+        return el.points;
+    const r = el.diameter / 2 + (el.type === "circle" ? el.lineWidth / 2 : 0);
+    return el.points.flatMap((p) => Array.from({ length: 8 }, (_, k) => ({
+        x: p.x + r * Math.cos((k * Math.PI) / 4),
+        y: p.y + r * Math.sin((k * Math.PI) / 4),
+    })));
+}
+/**
+ * The icons of a structure whose draw mode keeps their elements whole (`drawMode` 1–3),
+ * each element drawn by itself where the mode has it, on the grid of
+ * `structurePatternDef`.
+ * Null when there would be too many, and the cut-off pattern has to do.
+ */
+function wholeStructureIcons(obj, symbol, map) {
+    const s = symbol.structure;
+    const w = Math.max(1, s.cellWidth);
+    const ch = Math.max(1, s.cellHeight);
+    const rings = flattenLine(obj.coordinates);
+    const all = rings.flatMap((r) => r.points);
+    if (!all.length)
+        return "";
+    const reach = Math.max(0, ...symbol.elements.map(elementReach));
+    // Grid coordinates have y down, as in the pattern: the map turned by the angles.
+    const turn = ((s.angleDeg + obj.angle) * Math.PI) / 180;
+    const C = Math.cos(turn);
+    const S = Math.sin(turn);
+    const toGrid = (p) => ({
+        x: p.x * C + p.y * S,
+        y: p.x * S - p.y * C,
+    });
+    const grid = all.map(toGrid);
+    const span = (values, cell) => {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const v of values) {
+            if (v < lo)
+                lo = v;
+            if (v > hi)
+                hi = v;
+        }
+        return [Math.floor((lo - reach) / cell) - 1, Math.ceil((hi + reach) / cell) + 1];
+    };
+    const [i0, i1] = span(grid.map((p) => p.x), w);
+    const [j0, j1] = span(grid.map((p) => p.y), ch);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_WHOLE_ICONS)
+        return null;
+    // The symbol's angle turns the grid but not the icons on it, so they are turned back.
+    const own = (s.angleDeg * Math.PI) / 180;
+    const cos = Math.cos(own);
+    const sin = Math.sin(own);
+    const elements = symbol.elements.map((el) => {
+        const samples = elementSamples(el);
+        const n = Math.max(1, el.points.length);
+        // A dot's own point, and the middle of a line's or an outline's points.
+        const centre = {
+            x: el.points.reduce((sum, p) => sum + p.x, 0) / n,
+            y: el.points.reduce((sum, p) => sum + p.y, 0) / n,
+        };
+        return { el, samples, centre };
+    });
+    const pieces = [];
+    for (let j = j0; j <= j1; j++) {
+        const shift = s.mode === 2 && j % 2 !== 0 ? w / 2 : 0;
+        for (let i = i0; i <= i1; i++) {
+            const ax = i * w + shift;
+            const ay = j * ch;
+            const place = (p) => {
+                const gx = p.x * cos + p.y * sin + ax;
+                const gy = p.x * sin - p.y * cos + ay;
+                return { ...p, x: gx * C + gy * S, y: gx * S - gy * C };
+            };
+            const isIn = (p) => {
+                const at = place(p);
+                return insideRings(rings, at.x, at.y);
+            };
+            // OCAD decides for each element of the icon by itself.
+            for (const { el, samples, centre } of elements) {
+                const drawn = s.drawMode === 2
+                    ? isIn(centre)
+                    : s.drawMode === 1
+                        ? isIn(centre) && samples.every(isIn)
+                        : isIn(centre) || samples.some(isIn);
+                if (drawn)
+                    pieces.push(renderElement(el, place, map));
+            }
+        }
+    }
+    return pieces.join("");
 }
 function renderLineObject(obj, symbol, map, ops) {
-    const tracks = lineTracks(obj.coordinates);
+    const laid = lineTracks(obj.coordinates);
+    const tracks = laid.map((l) => l.track);
     const dashes = dashPattern(symbol);
-    const pieces = tracks.map((track) => linePieces(track, symbol, dashes));
-    const all = pieces.flatMap((p) => p.main);
-    const d = all.map((piece) => svgPath(piece.points, -1, piece.closed)).join(" ");
+    const pieces = laid.map((l) => linePieces(l.track, symbol, dashes, l.gap));
+    const path = (list) => list.map((piece) => svgPath(piece.points, -1, piece.closed)).join(" ");
+    const d = path(pieces.flatMap((p) => p.main));
     if (symbol.framing && symbol.framing.width > 0) {
-        push(ops, map, symbol.framing.color, strokePath(d, colorRgb(map, symbol.framing.color), symbol.framing.width, symbol.framing.style));
+        push(ops, map, symbol.framing.color, 
+        // The framing is never dashed: under a dashed line it runs on through the gaps.
+        strokePath(dashes
+            ? path(laid.flatMap((l) => linePieces(l.track, symbol, null, l.gap).main))
+            : d, colorRgb(map, symbol.framing.color), symbol.framing.width, symbol.framing.style));
     }
     if (symbol.doubleLine)
-        renderDoubleLine(tracks, symbol.doubleLine, map, ops);
+        renderDoubleLine(laid, symbol.doubleLine, map, ops);
     if (symbol.lineWidth > 0) {
         const color = colorRgb(map, symbol.lineColor);
-        push(ops, map, symbol.lineColor, strokePath(d, color, symbol.lineWidth, symbol.lineStyle));
+        push(ops, map, symbol.lineColor, strokePath(d, color, symbol.lineWidth, 
+        // Without pointed ends to draw, style 3 is a round line like style 1.
+        symbol.lineStyle === 3 && !symbol.offsets ? 1 : symbol.lineStyle));
         const points = pieces.flatMap((p) => p.points);
         push(ops, map, symbol.lineColor, fillPath(points.map((p) => svgPath(p, -1, true)).join(" "), color));
     }
     if (symbol.decorations)
-        renderLineDecorations(obj, symbol, symbol.decorations, tracks, map, ops);
+        renderLineDecorations(obj, symbol, symbol.decorations, laid, map, ops);
 }
 /** The whole line as one piece. */
 function wholeLine(track) {
     return { points: slice(track, 0, track.length), closed: track.closed };
 }
+/** The stretches from each point that has `flag` to the point after it. */
+function flagged(part, track, flag) {
+    const out = [];
+    for (let i = 0; i < part.length - 1; i++) {
+        if (!part[i][flag] || part[i].bezierFirst || part[i].bezierSecond)
+            continue;
+        let next = i + 1;
+        while (next < part.length - 1 && (part[next].bezierFirst || part[next].bezierSecond))
+            next++;
+        const from = track.pointAt[i];
+        const to = track.pointAt[next];
+        if (!(to > from))
+            continue;
+        const last = out[out.length - 1];
+        if (last && from - last[1] < 1e-6)
+            last[1] = to;
+        else
+            out.push([from, to]);
+    }
+    return out;
+}
+/**
+ * What is left of `runs` when the stretches in `off` are taken away. A closed line's
+ * last run can pass its start (see `DashLayout.runs`); `length` is the line's length then.
+ */
+function cut(runs, off, length = 0) {
+    if (!off.length)
+        return runs;
+    const all = length > 0 ? [...off, ...off.map(([a, b]) => [a + length, b + length])] : off;
+    const out = [];
+    for (const run of runs) {
+        let at = run[0];
+        for (const [a, b] of all) {
+            if (b <= at || a >= run[1])
+                continue;
+            if (a - at > 1e-6)
+                out.push([at, a]);
+            at = Math.max(at, b);
+        }
+        if (run[1] - at > 1e-6)
+            out.push([at, run[1]]);
+    }
+    return out;
+}
+/** Whether the place `s` lies in one of the stretches. */
+const within = (s, ranges) => ranges.some(([a, b]) => s > a + 1e-6 && s < b - 1e-6);
 /** An object's coordinates as measured lines, one per sub-path (`holeStart`). */
 function lineTracks(coordinates) {
     const tracks = [];
@@ -195,18 +396,39 @@ function lineTracks(coordinates) {
             ...(part[k + 1]?.bezierFirst && part[k + 2]?.bezierSecond
                 ? { curve: true }
                 : {}),
-        })), part.map((p) => (p.corner ? "corner" : p.dash ? "dash" : undefined)), closed);
+        })), 
+        // Where a gap or a missing side line starts or stops, OCAD ends the dashes and the
+        // symbols along the line and starts them anew, as at a corner point.
+        part.map((p, k) => p.corner || (k > 0 && drawnChanges(part[k - 1], p))
+            ? "corner"
+            : p.dash
+                ? "dash"
+                : undefined), closed);
         if (track.length > 0)
-            tracks.push(track);
+            tracks.push({
+                track,
+                gap: flagged(part, track, "gap"),
+                noLeft: flagged(part, track, "noLeft"),
+                noRight: flagged(part, track, "noRight"),
+            });
     }
     return tracks;
 }
+/**
+ * Whether what is drawn from `b` on is other than what is drawn from `a` on: the line
+ * itself (a gap) or either side line.
+ */
+const drawnChanges = (a, b) => !a.gap !== !b.gap || !a.noLeft !== !b.noLeft || !a.noRight !== !b.noRight;
 /** What to draw of a line: its dashes, or all of it, and its pointed ends. */
-function linePieces(track, symbol, dashes) {
+function linePieces(track, symbol, dashes, off = []) {
+    const pieces = (runs) => cut(runs, off, track.closed ? track.length : 0).map((run) => ({
+        points: runPath(track, run),
+        closed: false,
+    }));
     let from = 0;
     let to = track.length;
     const points = [];
-    if (symbol.offsets && !track.closed) {
+    if (symbol.offsets) {
         const { start, end } = symbol.offsets;
         const scale = Math.min(1, track.length / (start + end));
         from = start * scale;
@@ -219,30 +441,34 @@ function linePieces(track, symbol, dashes) {
             return { main: [], points };
     }
     if (dashes) {
-        return {
-            main: layDashes(track, dashes, from, to).runs.map((run) => ({
-                points: runPath(track, run),
-                closed: false,
-            })),
-            points,
-        };
+        return { main: pieces(layDashes(track, dashes, from, to).runs), points };
     }
-    if (from === 0 && to === track.length)
+    if (from === 0 && to === track.length && !off.length)
         return { main: [wholeLine(track)], points };
-    return { main: [{ points: slice(track, from, to), closed: false }], points };
+    return { main: pieces([[from, to]]), points };
 }
 /** A double line: the fill between the side lines, and the side lines. */
-function renderDoubleLine(tracks, dbl, map, ops) {
-    const whole = tracks.map(wholeLine);
+function renderDoubleLine(laid, dbl, map, ops) {
     const length = dbl.dashLength ?? 0;
     const gap = dbl.dashGap ?? 0;
-    const dashed = dbl.mode > 1 && length > 0 && gap > 0
-        ? tracks.flatMap((track) => layDashes(track, {
-            unit: { dashes: [length], gaps: [] },
-            gap,
-            centreClosure: true,
-        }).runs.map((run) => ({ points: runPath(track, run), closed: false })))
-        : whole;
+    const isDashed = dbl.mode > 1 && length > 0 && gap > 0;
+    // The line's pieces, whole or dashed, without the stretches the object leaves out.
+    const part = (dashed, which) => laid.flatMap((l) => {
+        const off = l[which];
+        if (!dashed && !off.length)
+            return [wholeLine(l.track)];
+        const runs = dashed
+            ? layDashes(l.track, {
+                unit: { dashes: [length], gaps: [] },
+                gap,
+                centreClosure: true,
+            }).runs
+            : [[0, l.track.length]];
+        return cut(runs, off, l.track.closed ? l.track.length : 0).map((run) => ({
+            points: runPath(l.track, run),
+            closed: false,
+        }));
+    });
     const path = (pieces, shift) => pieces
         .map((p) => svgPath(shiftPath(p.points, shift, p.closed), -1, p.closed))
         .join(" ");
@@ -250,7 +476,7 @@ function renderDoubleLine(tracks, dbl, map, ops) {
     // the symbol's whole width. Filling the whole width made roads too wide,
     // and gave them the fill colour all the way out to the edge.
     if (dbl.fillOn && dbl.width > 0) {
-        push(ops, map, dbl.fillColor, strokePath(path(dbl.mode === 4 ? dashed : whole, 0), colorRgb(map, dbl.fillColor), dbl.width, DOUBLE_LINE_STYLE));
+        push(ops, map, dbl.fillColor, strokePath(path(part(isDashed && dbl.mode === 4, "gap"), 0), colorRgb(map, dbl.fillColor), dbl.width, DOUBLE_LINE_STYLE));
     }
     // The side lines. They lie outside the middle part, one on each side, and
     // are drawn one by one in their own colour and colour layer: a road
@@ -258,12 +484,17 @@ function renderDoubleLine(tracks, dbl, map, ops) {
     // band. Without a fill (fillOn off) the side lines are the whole symbol,
     // and earlier nothing at all was drawn then.
     for (const side of [
-        { width: dbl.leftWidth, color: dbl.leftColor, sign: 1, pieces: dashed },
+        {
+            width: dbl.leftWidth,
+            color: dbl.leftColor,
+            sign: 1,
+            pieces: part(isDashed, "noLeft"),
+        },
         {
             width: dbl.rightWidth,
             color: dbl.rightColor,
             sign: -1,
-            pieces: dbl.mode === 2 ? whole : dashed,
+            pieces: part(isDashed && dbl.mode !== 2, "noRight"),
         },
     ]) {
         if (side.width <= 0)
@@ -344,13 +575,13 @@ function nextDistinct(points, from, step) {
  * cliff, so the pieces are gathered per kind and drawn as one path each,
  * instead of one SVG element per tag.
  */
-function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
+function renderLineDecorations(obj, symbol, decorations, laid, map, ops) {
     const strokes = new Map();
     const fills = new Map();
     const dots = [];
-    const draw = (elements, at) => {
-        const cos = Math.cos(at.angle);
-        const sin = Math.sin(at.angle);
+    const draw = (elements, at, scale = 1) => {
+        const cos = Math.cos(at.angle) * scale;
+        const sin = Math.sin(at.angle) * scale;
         const place = (p) => ({
             ...p,
             x: at.x + p.x * cos - p.y * sin,
@@ -385,30 +616,54 @@ function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
         }
     };
     const pattern = dashPattern(symbol);
-    for (const track of tracks) {
+    for (const { track, gap: off } of laid) {
         const { length } = track;
-        const count = Math.max(1, decorations.primaryCount);
-        const spread = (count - 1) * Math.max(0, decorations.primaryDistance);
+        // None at all with a count of 0, which is how OCAD turns a symbol's tags off.
+        const count = Math.max(0, Math.floor(decorations.primaryCount));
         const { mainLength, endLength } = symbol.dashed;
+        // The symbols keep away from the line's ends as the line itself does.
+        let from = 0;
+        let to = length;
+        if (symbol.offsets) {
+            const { start, end } = symbol.offsets;
+            const scale = Math.min(1, length / (start + end));
+            from = start * scale;
+            to = length - end * scale;
+        }
         let primary;
         let secondary;
         if (pattern) {
-            const dashes = layDashes(track, pattern);
+            const dashes = layDashes(track, pattern, from, to);
             primary = dashes.gapCentres;
             secondary = dashes.unitCentres;
         }
         else {
-            primary = laySymbols(track, mainLength, Math.max(0, endLength), spread, true, 0, length, endLength > 0 ? 0.5 : DOT_ROUND_UP);
+            primary = laySymbols(track, mainLength, Math.max(0, endLength), 
+            // Symbols standing together are centred on their place: the main length runs
+            // from one group's middle to the next one's.
+            0, true, from, to, endLength > 0
+                ? 0.5
+                : 0.5 + Math.min(DOT_ROUND_UP - 0.5, DOT_ROUND_UP_MOST / Math.max(1, mainLength)), true);
             secondary = primary.slice(1).map((at, i) => (at + primary[i]) / 2);
         }
         // Even the shortest line shows what kind of line it is.
         if (!primary.length)
-            primary = [length / 2];
-        for (const s of grouped(primary, count, decorations.primaryDistance, length))
-            draw(decorations.primary, placeAt(track, s));
+            primary = [(from + to) / 2];
+        const { decrease } = decorations;
+        if (decrease && !pattern && count > 0) {
+            const places = layDecreasing(from, to, mainLength, Math.max(0, endLength), decrease.mode === 2, decrease.last / 100);
+            for (const { at, scale } of places)
+                if (!within(at, off))
+                    draw(decorations.primary, placeAt(track, at), scale);
+        }
+        else if (count > 0)
+            for (const s of grouped(primary, count, decorations.primaryDistance, length))
+                if (!within(s, off))
+                    draw(decorations.primary, placeAt(track, s));
         if (decorations.secondary)
             for (const s of secondary)
-                draw(decorations.secondary, placeAt(track, s));
+                if (!within(s, off))
+                    draw(decorations.secondary, placeAt(track, s));
     }
     for (const line of flattenLine(obj.coordinates)) {
         const pts = line.points;
@@ -422,10 +677,15 @@ function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
                 // Halfway between the directions in and out, so the symbol stands
                 // square to the bend; at an end, the one direction there is.
                 let angle;
+                // OCAD makes the symbol larger the sharper the bend, as a mitred corner
+                // reaches further out: by one over the cosine of half the turn.
+                let scale = 1;
                 if (before && after) {
                     const a = heading(before, p);
                     const b = heading(p, after);
                     angle = Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b));
+                    const halfTurn = Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / 2;
+                    scale = Math.min(MAX_CORNER_SCALE, 1 / Math.max(Math.cos(halfTurn), 1e-6));
                 }
                 else if (after)
                     angle = heading(p, after);
@@ -433,7 +693,7 @@ function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
                     angle = heading(before, p);
                 else
                     continue;
-                draw(decorations.corner, { x: p.x, y: p.y, angle });
+                draw(decorations.corner, { x: p.x, y: p.y, angle }, scale);
             }
         }
         if (decorations.start.length) {
@@ -459,12 +719,19 @@ function renderLineDecorations(obj, symbol, decorations, tracks, map, ops) {
     for (const dot of dots)
         push(ops, map, dot.color, dot.markup);
 }
+/** A corner symbol grows no more than this, however sharp the bend. */
+const MAX_CORNER_SCALE = 4;
 /**
  * A row of symbols without end lengths, such as a dotted boundary, gets one
  * more when this much of a spacing is left over, not half. Measured on 200
  * boundaries on two maps exported from OCAD; with end lengths, half is right.
  */
 const DOT_ROUND_UP = 0.6;
+/**
+ * But never more than this much longer than half a spacing, in map units: symbols
+ * 4 mm apart get one more with 0.525 of a spacing left over.
+ */
+const DOT_ROUND_UP_MOST = 8;
 /**
  * OCAD draws a dashed line shorter than this (1.3 mm on the map) without the
  * gap its symbol asks for. Measured: none at 1.31 mm and below, one at 1.32.
@@ -490,11 +757,16 @@ function dashPattern(symbol) {
     return {
         unit: unit(mainLength, secondaryGap),
         gap: Math.max(0, mainGap),
-        ...(endLength > 0 ? { end: unit(endLength, endGap) } : {}),
+        // Without an end length the line starts and ends with a main gap.
+        ...(endLength > 0
+            ? { end: unit(endLength, endGap) }
+            : mainGap > 0
+                ? { end: { dashes: [0], gaps: [] } }
+                : {}),
         ...(symbol.minGaps === undefined ? {} : { minGaps: { count: symbol.minGaps, from: SHORTEST_DASHED } }),
     };
 }
-function renderAreaObject(obj, symbol, map, ops) {
+function renderAreaObject(obj, symbol, map, ops, patterns) {
     const d = pathData(obj.coordinates, true);
     // A solid base fill and a hatch/structure pattern can both be present
     // on the same symbol (e.g. a light green tint under a dot pattern), so
@@ -504,9 +776,9 @@ function renderAreaObject(obj, symbol, map, ops) {
         push(ops, map, symbol.fillColor, fillPath(d, colorRgb(map, symbol.fillColor)));
     }
     if (symbol.hatchMode) {
-        push(ops, map, symbol.hatchColor, fillPath(d, `url(#hatch-${symbol.symNum}-1)`));
+        push(ops, map, symbol.hatchColor, fillPath(d, `url(#${patterns.hatch(symbol, 1, obj.angle)})`));
         if (symbol.hatchMode === 2) {
-            push(ops, map, symbol.hatchColor, fillPath(d, `url(#hatch-${symbol.symNum}-2)`));
+            push(ops, map, symbol.hatchColor, fillPath(d, `url(#${patterns.hatch(symbol, 2, obj.angle)})`));
         }
     }
     if (symbol.structure) {
@@ -517,17 +789,43 @@ function renderAreaObject(obj, symbol, map, ops) {
         // small repeated icons (dots, rocks, ...) that are meant to sit on
         // top of the plainer colors under them.
         const structureOrder = Math.min(...symbol.elements.map((el) => colorOrder(map, el.color)), Number.MAX_SAFE_INTEGER);
+        const whole = symbol.structure.drawMode
+            ? wholeStructureIcons(obj, symbol, map)
+            : null;
         ops.push({
             order: structureOrder,
-            markup: fillPath(d, `url(#struct-${symbol.symNum})`),
+            markup: whole ?? fillPath(d, `url(#${patterns.structure(symbol, obj.angle)})`),
         });
     }
     if (symbol.borderSymbolNumber) {
         const borderSymbol = map.symbolsByNumber.get(symbol.borderSymbolNumber);
         if (borderSymbol?.kind === "line") {
-            renderLineObject({ ...obj, kind: "line" }, borderSymbol, map, ops);
+            renderLineObject({ ...obj, kind: "line", coordinates: closedRings(obj.coordinates) }, borderSymbol, map, ops);
         }
     }
+}
+/**
+ * An area's outline as closed lines: each sub-path gets its first point again at the
+ * end when it does not end there. OCAD draws the border all the way round an area
+ * whose last point was left open.
+ */
+function closedRings(coordinates) {
+    const out = [];
+    let first;
+    const close = () => {
+        const last = out[out.length - 1];
+        if (first && last && (last.x !== first.x || last.y !== first.y))
+            out.push({ x: first.x, y: first.y, bezierFirst: false, bezierSecond: false, corner: false, holeStart: false });
+    };
+    coordinates.forEach((p, i) => {
+        if (i === 0 || p.holeStart) {
+            close();
+            first = p;
+        }
+        out.push(p);
+    });
+    close();
+    return out;
 }
 function renderPointObject(obj, symbol, map, ops) {
     const angleRad = (obj.angle * Math.PI) / 180;
@@ -565,6 +863,15 @@ function renderElement(el, place, map) {
         }
     }
 }
+/**
+ * The height of capital letters and the width of a space, in font sizes. Arial's, which
+ * the common map fonts are close to: the browser draws the text, and its font's own
+ * measures cannot be asked for here.
+ */
+const CAP_HEIGHT = 0.716;
+const SPACE_WIDTH = 0.278;
+/** Two decimals are plenty for a length in 1/100 mm. */
+const short = (n) => Math.round(n * 100) / 100;
 function renderTextObject(obj, symbol, map, ops) {
     const p = obj.coordinates[0];
     if (!p || !obj.text)
@@ -575,11 +882,28 @@ function renderTextObject(obj, symbol, map, ops) {
         : symbol.alignmentHorizontal === "right"
             ? "end"
             : "start";
-    const lines = obj.text.split("\n");
+    const lines = obj.text.split(/\r?\n/);
+    const lineHeight = (fontSize * (symbol.lineSpacing ?? 120)) / 100;
+    // The first line's baseline, below the point by the capitals' height or half of it.
+    const baseline = -p.y +
+        (symbol.alignmentVertical === "top"
+            ? CAP_HEIGHT * fontSize
+            : symbol.alignmentVertical === "middle"
+                ? (CAP_HEIGHT * fontSize) / 2
+                : 0);
     const tspans = lines
-        .map((line, i) => `<tspan x="${p.x}" y="${-p.y + i * fontSize * 1.2}">${escapeXml(line)}</tspan>`)
+        .map((line, i) => `<tspan x="${p.x}" y="${baseline + i * lineHeight}">${escapeXml(line)}</tspan>`)
         .join("");
-    const markup = `<text x="${p.x}" y="${-p.y}" fill="${colorRgb(map, symbol.fontColor)}" font-family="${escapeXml(symbol.fontName || "sans-serif")}" font-size="${fontSize}" font-weight="${symbol.bold ? "bold" : "normal"}" font-style="${symbol.italic ? "italic" : "normal"}" text-anchor="${anchor}">${tspans}</text>`;
+    // OCAD counts both spacings in space widths. Its character spacing is not added to
+    // the spaces themselves, which is taken back out of the word spacing here.
+    const space = SPACE_WIDTH * fontSize;
+    const letter = ((symbol.characterSpacing ?? 0) / 100) * space;
+    const word = (((symbol.wordSpacing ?? 100) - 100) / 100) * space - letter;
+    const spacing = (letter ? ` letter-spacing="${short(letter)}"` : "") +
+        (Math.abs(word) > 1e-6 ? ` word-spacing="${short(word)}"` : "");
+    // The object's angle turns the text about its point, counter-clockwise on the map.
+    const turned = obj.angle ? ` transform="rotate(${-obj.angle} ${p.x} ${-p.y})"` : "";
+    const markup = `<text x="${p.x}" y="${baseline}" fill="${colorRgb(map, symbol.fontColor)}" font-family="${escapeXml(symbol.fontName || "sans-serif")}" font-size="${fontSize}" font-weight="${symbol.bold ? "bold" : "normal"}" font-style="${symbol.italic ? "italic" : "normal"}" text-anchor="${anchor}"${spacing}${turned}>${tspans}</text>`;
     push(ops, map, symbol.fontColor, markup);
 }
 /** OCAD stores no style for a double line's fill and side lines: flat ends, sharp corners. */
