@@ -88,6 +88,7 @@ export function readObject(
   reader: BinaryReader,
   version: number,
   filePos: number,
+  status: number = OBJECT_STATUS_NORMAL,
 ): MapObject | null {
   reader.push(filePos);
   try {
@@ -152,6 +153,7 @@ export function readObject(
       color,
       coordinates,
       text,
+      ...(status === OBJECT_STATUS_HIDDEN ? { hidden: true } : {}),
     };
   } finally {
     reader.pop();

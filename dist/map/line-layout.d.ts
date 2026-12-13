@@ -44,6 +44,11 @@ export interface Track {
     /** The marks on the first and the last point. */
     startMark?: Mark | undefined;
     endMark?: Mark | undefined;
+    /**
+     * How far from the start each of the measured points lies, by its index. A curve's
+     * control points have the distance of the point the curve starts at.
+     */
+    pointAt: number[];
 }
 /** A place on a line: the point, and the line's direction there (radians, in the map's axes). */
 export interface Place {
@@ -80,7 +85,10 @@ export interface DashPattern {
     unit: DashUnit;
     /** Between the units. */
     gap: number;
-    /** The unit at the line's ends and on both sides of a corner, when it is not `unit`. */
+    /**
+     * The unit at the line's ends and on both sides of a corner, when it is not `unit`.
+     * A single dash of length 0 makes the line start and end with a gap.
+     */
     end?: DashUnit;
     /** The units at the line's own first and last end, when they are not `end`. */
     lineStart?: DashUnit;
@@ -132,8 +140,30 @@ export declare function runPath(track: Track, [from, to]: [number, number]): Pat
  * places are the groups' middles, and `spacing` and `end` are counted from their edges.
  * @param roundUp - How much of a spacing must be left over for one more symbol.
  * @param always - Put one symbol in the middle of a part too short for the pattern.
+ * @param ownEnds - OCAD's way with `end` 0: each part has its own symbols on both its
+ * ends, so two stand on a mark, each turned as its own part runs; and a part too short
+ * for two has one, on its first point. The second of two on a mark is given a hair
+ * further on, so that `placeAt` finds the direction after the mark.
  */
-export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number, roundUp?: number): number[];
+export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number, roundUp?: number, ownEnds?: boolean): number[];
+/**
+ * The places and sizes of symbols that get smaller and closer together along a line,
+ * as OCAD lays them: the size falls evenly from symbol to symbol, the room between two
+ * follows it, and the number is the one that needs the least stretching to fill the
+ * line. The line's marked points are not counted with.
+ *
+ * @param from - Where the line starts to carry symbols, as a distance along it.
+ * @param to - Where it stops.
+ * @param spacing - Between two symbols of full size.
+ * @param end - From `from` and `to` to the nearest symbol; it does not shrink.
+ * @param both - Smallest at both ends and full size in the middle, instead of full
+ * size at the start and smallest at the end.
+ * @param last - The smallest size, as a share of the full one (0–1).
+ */
+export declare function layDecreasing(from: number, to: number, spacing: number, end: number, both: boolean, last: number): {
+    at: number;
+    scale: number;
+}[];
 /** The places of `count` symbols standing `distance` apart, centred on each of `centres`. */
 export declare function grouped(centres: number[], count: number, distance: number, length: number): number[];
 /**

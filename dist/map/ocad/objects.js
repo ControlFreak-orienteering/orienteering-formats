@@ -63,7 +63,7 @@ const COORD_BYTES = 8;
  * to previously reserved fields), while OCAD 12/2018 reordered it and
  * added the object/database strings.
  */
-export function readObject(reader, version, filePos) {
+export function readObject(reader, version, filePos, status = OBJECT_STATUS_NORMAL) {
     reader.push(filePos);
     try {
         const sym = reader.integer();
@@ -121,6 +121,7 @@ export function readObject(reader, version, filePos) {
             color,
             coordinates,
             text,
+            ...(status === OBJECT_STATUS_HIDDEN ? { hidden: true } : {}),
         };
     }
     finally {
