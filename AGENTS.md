@@ -30,9 +30,13 @@ This repository is **public**. Never commit secrets, keys or user data.
     `https://run.controlfreak.se/#<payload>`. Earlier pre-release `#c=<base64url>` links were
     never distributed and are not supported (removed in v0.7.0); `runCourseFromHash` refuses
     them as `unreadable`.
-  - Add new data only additively: a new version byte or a new flag that older readers
-    refuse cleanly (`newer-version` for a version, `unreadable` for an unknown flag). Never
-    reinterpret existing bytes.
+  - Add new data only additively. Data a reader can do without goes in a new type of
+    optional field after the finish (type, length, data; readers skip unknown types; since
+    v0.42.0). Data a reader must understand needs a new version byte or a new flag that
+    older readers refuse cleanly (`newer-version` for a version, `unreadable` for an unknown
+    flag). Never reinterpret existing bytes or field types. The watch app
+    (controlfreak-run-garmin, `source/RunCourse.mc`) has its own reader: change it the same
+    way.
   - Never change the payload alphabet, the packing, the coordinate resolution (1e-5°) or
     the link prefixes.
   - `test/run-frozen.test.mjs` pins exact payloads to exact courses. Never change or remove

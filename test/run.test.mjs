@@ -249,6 +249,43 @@ test("refuses unknown flags", () => {
   );
 });
 
+test("refuses broken optional fields as unreadable", () => {
+  // Bytes of the frozen fixed-order vector, so that fields can be appended.
+  const A = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$*+-./:";
+  const pack = (bytes) => {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 2) {
+      const lo = bytes[i + 1];
+      let n = lo === undefined ? bytes[i] : bytes[i] * 256 + lo;
+      for (let k = 0; k < (lo === undefined ? 2 : 3); k++) {
+        out += A[n % 43];
+        n = Math.floor(n / 43);
+      }
+    }
+    return out;
+  };
+  const unpack = (s) => {
+    const out = [];
+    for (let i = 0; i < s.length; i += 3) {
+      const g = s.slice(i, i + 3);
+      let n = 0;
+      for (let k = g.length - 1; k >= 0; k--) n = n * 43 + A.indexOf(g[k]);
+      if (g.length === 3) out.push(n >> 8, n & 0xff);
+      else out.push(n);
+    }
+    return out;
+  };
+  const base = unpack("160P61:1E+4G2LD9MDZ/MLX0HBM160GG4AM0ZU0$PL/DUT8EHY0X+0SG080");
+  const read = (extra) => decodeRunCourse(pack([...base, ...extra]));
+  assert.equal(read([5, 3, 1, 2, 3]).name, "Testbana");
+  assert.equal(read([5, 0, 6, 1, 9]).controls.length, 3);
+  // Type 0, a length past the end, a type without a length, a varint cut short.
+  assert.equal(codeOf(() => read([0, 0])), "unreadable");
+  assert.equal(codeOf(() => read([5, 3, 1, 2])), "unreadable");
+  assert.equal(codeOf(() => read([5])), "unreadable");
+  assert.equal(codeOf(() => read([0x85])), "unreadable");
+});
+
 test("refuses broken payloads as unreadable", () => {
   const payload = encodeRunCourse(course());
   assert.equal(

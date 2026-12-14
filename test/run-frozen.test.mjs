@@ -68,6 +68,20 @@ test("frozen: v0.6.0 score course", () => {
   assert.deepEqual(fromLink(`https://run.controlfreak.se/#${payload}`), course);
 });
 
+// Optional fields after the finish (v0.42.0): type 9 with two bytes and type 300 with none,
+// on the fixed-order vector, and type 1 with none on the score vector. A reader skips types
+// it does not know, so the course is exactly the one without the fields.
+test("frozen: v0.42.0 optional fields are skipped", () => {
+  assert.deepEqual(
+    decodeRunCourse("160P61:1E+4G2LD9MDZ/MLX0HBM160GG4AM0ZU0$PL/DUT8EHY0X+0SG0$41+F0KKS-B0"),
+    TESTBANA,
+  );
+  assert.deepEqual(
+    fromLink("https://run.controlfreak.se/#560HI1GKF.WMLDE2LDNJDLX0Z/MLX0HBM1601D4JUMG1QQA6$PL/DUI6ECFK+NR/5IUAS/50"),
+    fromLink("https://run.controlfreak.se/#560HI1GKF.WMLDE2LDNJDLX0Z/MLX0HBM1601D4JUMG1QQA6$PL/DUI6ECFK+NR/5IUAS"),
+  );
+});
+
 // Open course ids on ControlFreak Live (v0.16.0). Pages are named by the id and linked to, so
 // the canonical text and the hash must never change.
 test("frozen: v0.16.0 open course ids of the v0.6.0 vectors", () => {

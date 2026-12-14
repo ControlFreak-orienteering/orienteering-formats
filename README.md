@@ -326,6 +326,8 @@ const qr = QrCode.encodeSegments(
   `src/run/course.ts`.
 - **Versions**: the first byte is the version, read before anything else; a payload from
   a newer version is refused with `newer-version` without reading the rest.
+- **Optional fields**: after the finish come optional fields until the end, each a type,
+  a length and the data. Readers skip the types they do not know. None is defined yet.
 - **Size**: 25 controls over 3×3 km give a 224-character payload, a QR code of version 10
   with error correction M.
 - **Older links**: the pre-release `#c=<base64url>` links are not supported (removed in
@@ -340,8 +342,14 @@ Printed QR codes live for months, so the link format only ever grows:
 - Compatibility is guaranteed from the v0.6.0 format onwards: every change must keep
   decoding all links and payloads of that format. Earlier pre-release formats (`#c=`
   links) are not supported.
-- New data is added only additively: a new version byte, or a new flag that older readers
-  refuse cleanly (`newer-version` / `unreadable`). Existing bytes are never reinterpreted.
+- New data is added only additively. Data a reader can do without goes in a new type of
+  optional field after the finish (since v0.42.0): each field is a type (varint, 1 or more),
+  a length in bytes and the data, and readers skip types they do not know. Data a reader
+  must understand to get the course right needs a new version byte or a new flag, which
+  older readers refuse cleanly (`newer-version` / `unreadable`). Existing bytes and field
+  types are never reinterpreted.
+- Readers before v0.42.0 (and the watch app before it reads optional fields) refuse any
+  optional field. Write the first one only once those readers are rare.
 - The payload alphabet, the packing (two bytes as three characters), the coordinate
   resolution (1e-5 degrees) and the link prefixes never change.
 - `test/run-frozen.test.mjs` pins exact payloads to exact decoded courses. Its vectors are
