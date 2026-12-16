@@ -643,7 +643,9 @@ function renderLineDecorations(obj, symbol, decorations, laid, map, ops) {
             // from one group's middle to the next one's.
             0, true, from, to, endLength > 0
                 ? 0.5
-                : 0.5 + Math.min(DOT_ROUND_UP - 0.5, DOT_ROUND_UP_MOST / Math.max(1, mainLength)), true);
+                : 0.5 + Math.min(DOT_ROUND_UP - 0.5, DOT_ROUND_UP_MOST / Math.max(1, mainLength)), true, 
+            // Even the shortest line has one, also where the symbol asks for none.
+            Math.max(1, symbol.minGaps ?? 1));
             secondary = primary.slice(1).map((at, i) => (at + primary[i]) / 2);
         }
         // Even the shortest line shows what kind of line it is.

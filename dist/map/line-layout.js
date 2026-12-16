@@ -393,9 +393,14 @@ export function runPath(track, [from, to]) {
  * ends, so two stand on a mark, each turned as its own part runs; and a part too short
  * for two has one, on its first point. The second of two on a mark is given a hair
  * further on, so that `placeAt` finds the direction after the mark.
+ * @param least - OCAD's way with an `end`: the least number of symbols counts for the
+ * whole line, not for each part. A part too short for its two ends has none, and only when
+ * the line then has too few do its longest parts get one. Replaces `always`.
  */
-export function laySymbols(track, spacing, end, spread, always, from = 0, to = track.length, roundUp = 0.5, ownEnds = false) {
+export function laySymbols(track, spacing, end, spread, always, from = 0, to = track.length, roundUp = 0.5, ownEnds = false, least) {
     const out = [];
+    const perLine = least !== undefined && end > 0 && spacing > 0;
+    const empty = [];
     const own = ownEnds && end <= 0 && spread <= 0;
     const stops = [
         from,
@@ -408,6 +413,10 @@ export function laySymbols(track, spacing, end, spread, always, from = 0, to = t
         if (!(length > 0))
             continue;
         const free = length - spread - 2 * end;
+        if (perLine && free < 0) {
+            empty.push({ start, length });
+            continue;
+        }
         if (!(spacing > 0) || free < 0) {
             // Too short for the ends: one symbol, if any.
             if (always || length > 2 * end - (spacing + spread) / 2)
@@ -443,7 +452,24 @@ export function laySymbols(track, spacing, end, spread, always, from = 0, to = t
             out.push(at);
         }
     }
-    return out;
+    if (!perLine || out.length >= least)
+        return out;
+    if (stops.length === 2) {
+        // One part: as many as asked for, with the ends and the spacing shrunk alike.
+        const scale = (to - from) / ((least - 1) * spacing + 2 * end);
+        return Array.from({ length: least }, (_, k) => from + (end + k * spacing) * scale);
+    }
+    while (out.length < least && empty.length) {
+        const longest = Math.max(...empty.map((p) => p.length));
+        for (let i = empty.length - 1; i >= 0; i--) {
+            const { start, length } = empty[i];
+            if (length < ALIKE * longest)
+                continue;
+            out.push(start + length / 2);
+            empty.splice(i, 1);
+        }
+    }
+    return out.sort((a, b) => a - b);
 }
 /**
  * The places and sizes of symbols that get smaller and closer together along a line,

@@ -143,6 +143,32 @@ describe("laySymbols with each part's own end symbols", () => {
 
 // Lengths and gap positions measured on maps exported from OCAD (form lines,
 // 2 mm dashes and 0.2 mm gaps, in hundredths of a millimetre).
+describe("laySymbols with a least number for the whole line", () => {
+  const lay = (points: Parameters<typeof track>[0], least = 1) =>
+    laySymbols(track(points), 200, 100, 0, true, 0, undefined, 0.5, true, least);
+
+  it("leaves parts too short for two ends without symbols", () => {
+    // A fence with a rounded corner: one long part, three tiny ones and a middling one.
+    expect(
+      lay([[0, 0], [210, 0, "corner"], [260, 0, "corner"], [290, 0, "corner"], [320, 0, "corner"], [470, 0]]),
+    ).toEqual([105]); // prettier-ignore
+    // A wall with a short return at both ends.
+    expect(
+      lay([[0, 0], [50, 0, "corner"], [650, 0, "corner"], [700, 0]]),
+    ).toEqual([150, 350, 550]); // prettier-ignore
+  });
+
+  it("gives a line of only short parts one on its longest", () => {
+    expect(lay([[0, 0], [60, 0, "corner"], [200, 0, "corner"], [260, 0]])).toEqual([130]); // prettier-ignore
+  });
+
+  it("puts as many as asked for on a short line", () => {
+    expect(lay([[0, 0], [60, 0]])).toEqual([30]);
+    expect(lay([[0, 0], [60, 0]], 2)).toEqual([15, 45]);
+    expect(lay([[0, 0], [300, 0]], 2)).toEqual([75, 225]);
+  });
+});
+
 describe("laySymbols with a later rounding up", () => {
   it("adds a symbol only when enough of a spacing is left over", () => {
     const count = (length: number) =>
