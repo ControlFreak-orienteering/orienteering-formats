@@ -144,8 +144,11 @@ export declare function runPath(track: Track, [from, to]: [number, number]): Pat
  * ends, so two stand on a mark, each turned as its own part runs; and a part too short
  * for two has one, on its first point. The second of two on a mark is given a hair
  * further on, so that `placeAt` finds the direction after the mark.
+ * @param least - OCAD's way with an `end`: the least number of symbols counts for the
+ * whole line, not for each part. A part too short for its two ends has none, and only when
+ * the line then has too few do its longest parts get one. Replaces `always`.
  */
-export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number, roundUp?: number, ownEnds?: boolean): number[];
+export declare function laySymbols(track: Track, spacing: number, end: number, spread: number, always: boolean, from?: number, to?: number, roundUp?: number, ownEnds?: boolean, least?: number): number[];
 /**
  * The places and sizes of symbols that get smaller and closer together along a line,
  * as OCAD lays them: the size falls evenly from symbol to symbol, the room between two
