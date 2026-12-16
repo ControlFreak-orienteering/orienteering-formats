@@ -25,6 +25,14 @@
  *     number of controls (varint)
  *     per control: code (varint), [score course: points (varint)], lat delta, lng delta
  *     [finish: lat delta, lng delta]
+ *     optional fields, until the end (since v0.42.0):
+ *       type (varint, 1 or more), length in bytes (varint), data (that many bytes)
+ *
+ * Optional fields carry data a reader can do without: a reader skips every type it does not
+ * know and reads the course as if the field were not there. Type 0 is not a field; a payload
+ * with it is unreadable, so trailing zero bytes stay garbage. No type is defined yet; each
+ * new one is listed here with the release that adds it. Readers before v0.42.0 refuse any
+ * optional field as `unreadable`.
  *
  * Coordinates are integers in 1e-5 degrees (about 1 m). Each position is a zigzag varint
  * delta from the previous one in that order (the first from 0, 0), so a control within a
@@ -35,9 +43,10 @@
  *
  * Compatibility: printed codes live for months. Every release must keep reading every link
  * and payload written since the format of v0.6.0. Earlier pre-release `#c=<base64url>` links
- * are not supported. New data is added only
- * with a new version byte or a new flag, which older readers refuse cleanly; existing bytes
- * are never reinterpreted. The alphabet, the packing, the coordinate resolution and the
+ * are not supported. Data a reader can do without is added as a new optional field type.
+ * Data a reader must understand to get the course right is added only with a new version
+ * byte or a new flag, which older readers refuse cleanly. Existing bytes and field types are
+ * never reinterpreted. The alphabet, the packing, the coordinate resolution and the
  * link prefixes never change. The frozen vectors in `test/run-frozen.test.mjs` pin this.
  */
 import { FormatError } from "../errors.js";
@@ -276,8 +285,12 @@ function readCourse(bytes, knownFlags) {
         }
     }
     const finish = flags & FLAG_FINISH ? point() : null;
-    if (!r.atEnd())
-        throw unreadable();
+    // Optional fields: none is known yet, so each one is skipped.
+    while (!r.atEnd()) {
+        if (r.varint() === 0)
+            throw unreadable();
+        r.take(r.varint());
+    }
     return { v: 1, name, start, controls, finish, score };
 }
 /**
