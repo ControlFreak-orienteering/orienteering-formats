@@ -146,4 +146,127 @@ describe("readPurplePen", () => {
       ["start", "S", 30, -40],
     ]);
   });
+  it("reads the special objects: drawings with their colours, texts, points and courses", () => {
+    const drawn = `<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1"><title>Ritat</title><map kind="OCAD" scale="10000">karta.ocd</map></event>
+  <control id="1" kind="start"><location x="0" y="0" /></control>
+  <course id="1" kind="normal" order="1"><name>A</name><first course-control="1" /></course>
+  <course id="2" kind="normal" order="2"><name>Bara ritat</name></course>
+  <course-control id="1" control="1" />
+  <special-object id="1" kind="line">
+    <appearance line-kind="single" color="0.00,1.00,1.00,0.00" line-width="0.35" />
+    <location x="1" y="2" /><location x="3" y="4" /><location x="5" y="2" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="2" kind="line">
+    <appearance line-kind="dashed" color="purple" line-width="0.5" gap-size="0.4" dash-size="1.5" />
+    <location x="0" y="0" /><location x="10" y="0" />
+    <courses><course course="2" /></courses>
+  </special-object>
+  <special-object id="3" kind="rectangle">
+    <appearance line-kind="double" color="black" line-width="0.2" gap-size="0.3" corner-radius="1" />
+    <location x="0" y="10" /><location x="20" y="0" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="4" kind="text">
+    <text>Rekat</text>
+    <font name="Roboto" bold="true" italic="false" />
+    <appearance color="1.00,0.00,1.00,0.00" />
+    <location x="-10" y="20" /><location x="5" y="14" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="5" kind="text">
+    <text>$(CourseName)</text>
+    <font name="Arial" bold="false" italic="false" />
+    <appearance color="purple" />
+    <location x="0" y="30" /><location x="10" y="25" />
+    <courses><course course="1" /><course course="2" /></courses>
+  </special-object>
+  <special-object id="6" kind="water"><location x="7" y="-8" /><courses all="true" /></special-object>
+  <special-object id="7" kind="optional-crossing-point" orientation="45">
+    <location x="1" y="1" /><courses all="true" />
+  </special-object>
+  <special-object id="8" kind="image"><location x="0" y="0" /><location x="1" y="1" /></special-object>
+  <special-object id="9" kind="dangerous-area">
+    <location x="0" y="0" /><location x="4" y="0" /><location x="4" y="4" />
+    <courses all="true" />
+  </special-object>
+</course-scribe-event>`;
+    const set = read(drawn);
+    // A course with nothing but drawings is still a course.
+    expect(set.courses.map((c) => [c.id, c.name, c.controls])).toEqual([
+      ["1", "A", ["1"]],
+      ["2", "Bara ritat", []],
+    ]);
+    expect(set.specials).toEqual([
+      {
+        kind: "line",
+        points: [
+          { x: 1, y: -2 },
+          { x: 3, y: -4 },
+          { x: 5, y: -2 },
+        ],
+        color: "#ff0000",
+        lineWidth: 0.35,
+        lineKind: "single",
+      },
+      {
+        kind: "line",
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+        ],
+        lineWidth: 0.5,
+        lineKind: "dashed",
+        gapSize: 0.4,
+        dashSize: 1.5,
+        courses: ["2"],
+      },
+      {
+        kind: "rectangle",
+        points: [
+          { x: 0, y: -10 },
+          { x: 20, y: 0 },
+        ],
+        color: "#000000",
+        lineWidth: 0.2,
+        lineKind: "double",
+        gapSize: 0.3,
+        cornerRadius: 1,
+      },
+      {
+        kind: "text",
+        points: [
+          { x: -10, y: -20 },
+          { x: 5, y: -14 },
+        ],
+        text: "Rekat",
+        font: { name: "Roboto", bold: true, italic: false },
+        color: "#00ff00",
+      },
+      {
+        kind: "text",
+        points: [
+          { x: 0, y: -30 },
+          { x: 10, y: -25 },
+        ],
+        text: "$(CourseName)",
+        field: "course-name",
+        font: { name: "Arial", bold: false, italic: false },
+        courses: ["1", "2"],
+      },
+      { kind: "water", points: [{ x: 7, y: 8 }] },
+      { kind: "crossing", points: [{ x: 1, y: -1 }], angle: 45 },
+      {
+        kind: "dangerous",
+        points: [
+          { x: 0, y: 0 },
+          { x: 4, y: 0 },
+          { x: 4, y: -4 },
+        ],
+      },
+    ]);
+    expect(read(PPEN).specials).toEqual([]);
+  });
 });

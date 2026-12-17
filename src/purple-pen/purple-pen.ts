@@ -15,6 +15,9 @@
  *   `<options climb course-length>`. `kind` is `normal` or `score`.
  * - `<course-control id control points>` with `<next course-control>`: a linked list
  *   from the course's first course-control to its finish.
+ * - `<special-object id kind>` with `<location x y>`s, `<text>`, `<font>`, `<appearance>`
+ *   and `<courses>`: what the course setter drew besides the controls, see
+ *   `PurplePenSpecial` (since v0.43.0).
  *
  * A `.ppen` has no positions on the earth. Where the map lies is in the map file it
  * names, so an app that needs `lat`/`lng` reads that map's georeference (see
@@ -33,6 +36,7 @@
  */
 
 import type { CourseSet, CourseSetCourse } from "../courses.js";
+import type { OcadSpecialKind } from "../ocad/courses.js";
 import { FormatError } from "../errors.js";
 import type { ExchangeControl, ExchangeControlKind } from "../exchange.js";
 import {
@@ -51,7 +55,57 @@ export type PurplePenCourses = CourseSet & {
   title: string;
   /** The map file's name as the file gives it, without directories; "" when unknown. */
   mapFileName: string;
+  /** What the course setter drew besides the controls, in the file's order (since v0.43.0). */
+  specials: PurplePenSpecial[];
 };
+
+/**
+ * The kinds of special objects read: the kinds an OCAD course file has, and Purple Pen's
+ * own free drawings, `line`, `rectangle` and `ellipse`. Images are not read.
+ */
+export type PurplePenSpecialKind = OcadSpecialKind | "line" | "rectangle" | "ellipse";
+
+/**
+ * A special object of a Purple Pen file: anything on the courses that is not a control.
+ * The shape is `OcadSpecial`'s, so both kinds of course file can be handled alike, with
+ * what Purple Pen adds about how a drawing looks.
+ */
+export type PurplePenSpecial = {
+  kind: PurplePenSpecialKind;
+  /**
+   * Millimetres on the map, y downwards, in the file's order: one point for points, the
+   * corners for lines and areas, and for a text, rectangle or ellipse two opposite corners
+   * of its box, the top left first for a text.
+   */
+  points: { x: number; y: number }[];
+  /** Degrees, counter-clockwise, for a turned optional crossing point. */
+  angle?: number;
+  /** A text object's text, as written; see `field` for the ones Purple Pen fills in. */
+  text?: string;
+  /** A text object that Purple Pen fills in itself: the course's name or the event's title. */
+  field?: "course-name" | "event-name";
+  /** A text's font, as the file names it. */
+  font?: { name: string; bold: boolean; italic: boolean };
+  /**
+   * The colour of a line, rectangle, ellipse or text, as `#rrggbb`. Absent for the course
+   * purple, which is where Purple Pen draws everything without a colour of its own.
+   * Purple Pen stores colours as CMYK; they are converted without a colour profile.
+   */
+  color?: string;
+  /** The width of a line, rectangle's or ellipse's outline, in millimetres on the map. */
+  lineWidth?: number;
+  /** How a line, rectangle or ellipse is drawn (Purple Pen's `line-kind`). */
+  lineKind?: "single" | "double" | "dashed";
+  /** The gap between a double line's two lines, or between a dashed line's dashes, in mm. */
+  gapSize?: number;
+  /** A dashed line's dashes, in millimetres. */
+  dashSize?: number;
+  /** A rectangle's rounded corners' radius, in millimetres. */
+  cornerRadius?: number;
+  /** The ids of the courses it is on (`CourseSetCourse.id`); absent when it is on all of them. */
+  courses?: string[];
+};
+
 
 /** Options for `readPurplePen`. */
 export type ReadPurplePenOptions = {
@@ -71,6 +125,26 @@ const KINDS: Record<string, ExchangeControlKind | undefined> = {
   finish: "finish",
   "crossing-point": "crossing",
 };
+
+/** Purple Pen's special object kinds as the kinds read. Others (images) are skipped. */
+const SPECIAL_KINDS: Record<string, PurplePenSpecialKind | undefined> = {
+  boundary: "boundary",
+  "optional-crossing-point": "crossing",
+  "out-of-bounds": "out-of-bounds",
+  "dangerous-area": "dangerous",
+  "forbidden-route": "forbidden-route",
+  "first-aid": "first-aid",
+  water: "water",
+  "registration-mark": "registration-mark",
+  "white-out": "white-out",
+  descriptions: "descriptions",
+  text: "text",
+  line: "line",
+  rectangle: "rectangle",
+  ellipse: "ellipse",
+};
+
+const LINE_KINDS = ["single", "double", "dashed"] as const;
 
 /** Whether XML text looks like a Purple Pen file (checks the root element only). */
 export function looksLikePurplePen(xml: string): boolean {
@@ -182,11 +256,95 @@ export function readPurplePen(xml: string, options: ReadPurplePenOptions = {}): 
   return {
     title: childText(event, "title"),
     mapFileName,
+    specials: readSpecials(root),
     // Locations are millimetres on the map at the stated scale.
     ...(scale ? { map: { scale, metersPerUnit: scale / 1000 } } : {}),
     controls,
     courses,
   };
+}
+
+/** The file's special objects, see `PurplePenSpecial`. */
+function readSpecials(root: Element): PurplePenSpecial[] {
+  const specials: PurplePenSpecial[] = [];
+  for (const element of childElements(root, "special-object")) {
+    const kind = SPECIAL_KINDS[element.getAttribute("kind") ?? ""];
+    if (!kind) continue;
+    // Purple Pen counts y upwards, like the controls.
+    const points = childElements(element, "location").map((location) => ({
+      x: numberOf(location.getAttribute("x")) ?? 0,
+      y: 0 - (numberOf(location.getAttribute("y")) ?? 0),
+    }));
+    if (points.length === 0) continue;
+    const special: PurplePenSpecial = { kind, points };
+    const angle = numberOf(element.getAttribute("orientation"));
+    if (kind === "crossing" && angle !== undefined) special.angle = angle;
+    if (kind === "text") {
+      const text = childText(element, "text");
+      special.text = text;
+      if (text === "$(CourseName)") special.field = "course-name";
+      else if (text === "$(EventTitle)") special.field = "event-name";
+      const font = childElement(element, "font");
+      if (font?.getAttribute("name")) {
+        special.font = {
+          name: font.getAttribute("name")!,
+          bold: font.getAttribute("bold") === "true",
+          italic: font.getAttribute("italic") === "true",
+        };
+      }
+    }
+    const appearance = childElement(element, "appearance");
+    if (
+      appearance &&
+      (kind === "text" || kind === "line" || kind === "rectangle" || kind === "ellipse")
+    ) {
+      const color = colorOf(appearance.getAttribute("color"));
+      if (color) special.color = color;
+      if (kind !== "text") {
+        const width = positiveNumberOf(appearance.getAttribute("line-width"));
+        if (width !== undefined) special.lineWidth = width;
+        const lineKind = LINE_KINDS.find((k) => k === appearance.getAttribute("line-kind"));
+        if (lineKind) special.lineKind = lineKind;
+        const gap = positiveNumberOf(appearance.getAttribute("gap-size"));
+        if (gap !== undefined && lineKind && lineKind !== "single") special.gapSize = gap;
+        const dash = positiveNumberOf(appearance.getAttribute("dash-size"));
+        if (dash !== undefined && lineKind === "dashed") special.dashSize = dash;
+        const radius = positiveNumberOf(appearance.getAttribute("corner-radius"));
+        if (radius !== undefined && kind === "rectangle") special.cornerRadius = radius;
+      }
+    }
+    const courses = childElement(element, "courses");
+    if (courses && courses.getAttribute("all") !== "true") {
+      special.courses = [
+        ...new Set(
+          childElements(courses, "course")
+            .map((c) => c.getAttribute("course") ?? "")
+            .filter((id) => id !== ""),
+        ),
+      ];
+    }
+    specials.push(special);
+  }
+  return specials;
+}
+
+/**
+ * A Purple Pen colour as `#rrggbb`: `black`, or CMYK as four fractions ("0,1,1,0" is red).
+ * Undefined for the course purple (`purple`, `upper-purple`, `lower-purple`) and for
+ * anything else, so the drawing keeps the course's colour.
+ */
+function colorOf(value: string | null): string | undefined {
+  const text = (value ?? "").trim().toLowerCase();
+  if (text === "black") return "#000000";
+  const parts = text.split(",").map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((p) => !Number.isFinite(p) || p < 0 || p > 1))
+    return undefined;
+  const [c, m, y, k] = parts as [number, number, number, number];
+  const channel = (v: number) =>
+    Math.round(255 * (1 - v) * (1 - k))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(c)}${channel(m)}${channel(y)}`;
 }
 
 /**
