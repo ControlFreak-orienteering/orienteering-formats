@@ -421,7 +421,14 @@ lists.
   forked course is read along its first variation and marked `partlyRead`. A start or
   finish with a `<code>` gets it as its `label` ("S" or "M" without one). A file with
   no courses is refused as `empty`, unless `{ allowNoCourses: true }` asks for its
-  points alone, e.g. a file that only places start points.
+  points alone, e.g. a file that only places start points. `specials` (since v0.43.0)
+  has what the course setter drew besides the controls, in the shape of OCAD's
+  `specials` (millimetres, y downwards, on all courses or on `courses`): the same kinds,
+  and Purple Pen's free `line`, `rectangle` and `ellipse`, with their `color` (as
+  `#rrggbb`, converted from Purple Pen's CMYK; absent for the course purple), `lineWidth`,
+  `lineKind`, `gapSize` and `dashSize`; a text has its two box corners, `font` and
+  `color`. Images are not read. A course with no controls is kept, e.g. one that only
+  shows drawings.
 - **Writing Purple Pen** (since v0.29.0): `writePurplePen(set, options)` writes a
   `CourseSet` in millimetres (`options.scale`) as a .ppen that `readPurplePen` reads back
   the same, in the form Purple Pen 3.5 writes: every finish gets its finish symbol (Purple

@@ -7,6 +7,8 @@ export {
   looksLikePurplePen,
   readPurplePen,
   type PurplePenCourses,
+  type PurplePenSpecial,
+  type PurplePenSpecialKind,
   type ReadPurplePenOptions,
 } from "./purple-pen.js";
 export {
