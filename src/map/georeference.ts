@@ -8,8 +8,9 @@
  * systems read.
  *
  * Only transverse Mercator grids are converted, and only those on WGS84 or
- * a datum within a couple of metres of it: ETRS89, GDA and NAD83. That covers UTM, SWEREF 99 and the Finnish ETRS-GK zones, which
- * in practice is all Nordic orienteering. Older national systems (RT 90,
+ * a datum within a couple of metres of it: ETRS89, GDA and NAD83. That covers UTM, SWEREF 99
+ * and the Finnish ETRS-GK zones, which in practice is all Nordic orienteering, and grids such
+ * as Portugal's PT-TM06. Older national systems (RT 90,
  * ED 50, NGO 1948, KKJ, OSGB) also need a datum transformation, and no
  * coordinates are better than coordinates a hundred metres off: they give
  * `null`.
@@ -201,6 +202,11 @@ export function projectionForEpsg(code: number): TransverseMercator | null {
       falseNorthing: 750000,
       latitudeOfOrigin: 53.5,
     });
+  }
+  // ETRS89 / Portugal TM06: one grid over mainland Portugal, its origin in the middle of the
+  // country, so that eastings and northings are negative in the west and south.
+  if (code === 3763) {
+    return tm(-8.133108333333333, 1, 0, { latitudeOfOrigin: 39.66825833333333 });
   }
   // NZGD2000 / New Zealand Transverse Mercator 2000.
   if (code === 2193)
