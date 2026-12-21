@@ -383,6 +383,24 @@ describe("the georeference", () => {
     expect(georef?.northing).toBeCloseTo(6799000 + 125.473 * 15, 6);
   });
 
+  it("reads Portugal's PT-TM06, where a map in Lisbon has negative coordinates", () => {
+    const { georef } = render(
+      omap({
+        symbols: "",
+        objects: "",
+        scale: 10000,
+        georeferencing:
+          `<projected_crs id="EPSG"><spec language="PROJ.4">+init=epsg:3763</spec>` +
+          `<parameter>3763</parameter><ref_point x="-87567.123" y="-104793.555"/></projected_crs>`,
+      }),
+    );
+    expect(georef).toMatchObject({
+      easting: -87567.123,
+      northing: -104793.555,
+      projection: { centralMeridian: -8.133108333333333, falseEasting: 0, scaleFactor: 1 },
+    });
+  });
+
   it("gives nothing for a map without a georeference, or for a grid it does not convert", () => {
     expect(render(omap({ symbols: "", objects: "" })).georef).toBeNull();
     expect(

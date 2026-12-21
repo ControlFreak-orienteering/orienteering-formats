@@ -8,8 +8,9 @@
  * systems read.
  *
  * Only transverse Mercator grids are converted, and only those on WGS84 or
- * a datum within a couple of metres of it: ETRS89, GDA and NAD83. That covers UTM, SWEREF 99 and the Finnish ETRS-GK zones, which
- * in practice is all Nordic orienteering. Older national systems (RT 90,
+ * a datum within a couple of metres of it: ETRS89, GDA and NAD83. That covers UTM, SWEREF 99
+ * and the Finnish ETRS-GK zones, which in practice is all Nordic orienteering, and grids such
+ * as Portugal's PT-TM06. Older national systems (RT 90,
  * ED 50, NGO 1948, KKJ, OSGB) also need a datum transformation, and no
  * coordinates are better than coordinates a hundred metres off: they give
  * `null`.

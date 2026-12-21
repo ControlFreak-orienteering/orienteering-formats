@@ -267,6 +267,11 @@ describe("more grids used for orienteering maps", () => {
     [2179, 53.1, 23.9, 8493302.316, 5885300.568],
     [2157, 53.35, -6.26, 715845.936, 734720.331],
     [2193, -41.29, 174.78, 1749045.803, 5427521.383],
+    // ETRS89 / Portugal TM06: origin inside the country, so coordinates go negative.
+    [3763, 38.72, -9.14, -87567.123, -104793.555],
+    [3763, 41.15, -8.61, -40032.33, 164645.952],
+    [3763, 37.02, -7.93, 18074.287, -293945.453],
+    [3763, 41.81, -6.76, 114102.097, 238749.616],
     [28355, -37.81, 144.96, 320422.82, 5813305.223],
     [28350, -31.95, 115.86, 392259.362, 6464539.164],
     [7855, -37.81, 144.96, 320422.82, 5813305.223],
@@ -388,7 +393,7 @@ describe("a .prj file's grid", () => {
   });
 
   it("is read back as it was written", () => {
-    for (const code of [3006, 3067, 32618, 32733, 32188, 2157]) {
+    for (const code of [3006, 3067, 32618, 32733, 32188, 2157, 3763]) {
       const grid = projectionForEpsg(code)!;
       expect(projectionFromWkt(projectionToWkt(grid, "Grid"))).toEqual(grid);
     }
